@@ -1,0 +1,147 @@
+export type Status = "pre" | "in" | "post";
+
+export interface TeamLite {
+  id: string;
+  abbr: string;
+  name: string;
+  logo: string;
+  score: number | null;
+  record: string;
+  linescores?: number[];
+}
+
+export interface GameOdds {
+  source: string; // "the-odds-api" | "espn"
+  book: string;
+  eventId?: string;
+  moneyline: { home: number | null; away: number | null };
+  spread: {
+    home: number; // línea del local (ej. -4.5)
+    homePrice: number | null;
+    awayPrice: number | null;
+  } | null;
+  total: { line: number; over: number | null; under: number | null } | null;
+  updatedAt: string;
+}
+
+export interface Leader {
+  teamId: string;
+  cat: string;
+  athleteId: string;
+  name: string;
+  value: number;
+}
+
+export interface Game {
+  id: string;
+  startTime: string;
+  status: Status;
+  statusText: string;
+  clock: string;
+  period: number;
+  home: TeamLite;
+  away: TeamLite;
+  venue: string;
+  leaders: Leader[];
+  odds: GameOdds | null;
+}
+
+export interface PlayerLine {
+  id: string;
+  name: string;
+  pos: string;
+  jersey: string;
+  headshot: string;
+  starter: boolean;
+  dnp: boolean;
+  reason: string;
+  min: number | null;
+  pts: number | null;
+  reb: number | null;
+  ast: number | null;
+  stl: number | null;
+  blk: number | null;
+  tov: number | null;
+  fgm: number | null;
+  fga: number | null;
+  fgPct: number | null;
+  tpm: number | null;
+  tpa: number | null;
+  tpPct: number | null;
+  ftm: number | null;
+  fta: number | null;
+  ftPct: number | null;
+  oreb: number | null;
+  dreb: number | null;
+  pf: number | null;
+  pm: number | null;
+}
+
+export interface BoxTeam {
+  team: TeamLite;
+  homeAway: "home" | "away";
+  players: PlayerLine[];
+  totals: Partial<PlayerLine>;
+}
+
+export interface BoxScore {
+  game: {
+    id: string;
+    status: Status;
+    statusText: string;
+    startTime: string;
+    venue: string;
+  };
+  teams: BoxTeam[];
+  odds: GameOdds | null;
+}
+
+export interface LogGame {
+  eventId: string;
+  date: string;
+  opp: string;
+  home: boolean;
+  result: string;
+  score: string;
+  min: number | null;
+  pts: number | null;
+  reb: number | null;
+  ast: number | null;
+  stl: number | null;
+  blk: number | null;
+  tov: number | null;
+  fgm: number | null;
+  fga: number | null;
+  fgPct: number | null;
+  tpm: number | null;
+  tpa: number | null;
+  tpPct: number | null;
+  ftm: number | null;
+  fta: number | null;
+  ftPct: number | null;
+  pf: number | null;
+  pm: number | null;
+}
+
+export interface Opportunity {
+  id: string;
+  kind: "moneyline" | "spread" | "total" | "prop";
+  market: string;
+  pick: string;
+  gameId: string;
+  matchup: string;
+  startTime: string;
+  player?: string;
+  playerId?: string;
+  line: number | null;
+  odds: number | null; // cuota decimal
+  book: string;
+  hasRealOdds: boolean;
+  probability: number; // 0-100
+  implied: number | null; // % implícito de la cuota
+  fairOdds: number;
+  edge: number | null; // EV en % (p*cuota-1)
+  value: boolean;
+  risk: "bajo" | "medio" | "alto";
+  explanation: string;
+}
