@@ -1,0 +1,535 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import type {
+  AvailabilityStatus,
+  BookOdds,
+  BoxTeam,
+  GameDetail,
+  Opportunity,
+  PlayerLine,
+} from "@/lib/nba/types";
+import { BetCard, FlashNum, TeamLogo, num, pct, sign, StatusBadge, localTime } from "./ui";
+
+export type GameTab = "away" | "home" | "bets";
+
+function availabilityBadge(p: PlayerLine) {
+  const status: AvailabilityStatus | undefined =
+    p.availability ?? (p.dnp ? "dnp" : undefined);
+  if (!status) return null;
+  const map: Record<AvailabilityStatus, [string, string]> = {
+    out: ["OUT", "bg-red-500/20 text-red-300 ring-red-500/40"],
+    doubtful: ["DOUBTFUL", "bg-orange-500/20 text-orange-300 ring-orange-500/40"],
+    questionable: ["Q", "bg-amber-500/20 text-amber-300 ring-amber-500/40"],
+    probable: ["PROB", "bg-sky-500/15 text-sky-300 ring-sky-500/30"],
+    active: ["ACT", "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30"],
+    dnp: ["DNP", "bg-slate-700/60 text-slate-300 ring-slate-600"],
+  };
+  const [label, cls] = map[status];
+  return (
+    <span title={p.injuryDetail || p.reason || label} className={`ml-1.5 inline-block rounded px-1 py-0.5 text-[9px] font-bold ring-1 ${cls}`}>
+      {label}
+    </span>
+  );
+}
+
+const isUnavailable = (p: PlayerLine) =>
+  p.dnp || p.availability === "out" || p.availability === "doubtful" || p.availability === "dnp";
+
+function PlayerTable({
+  bt,
+  gameId,
+  pre,
+  hideOut,
+  flashes,
+  onPlayer,
+}: {
+  bt: BoxTeam;
+  gameId: string;
+  pre: boolean;
+  hideOut: boolean;
+  flashes: Set<string>;
+  onPlayer: (id: string) => void;
+}) {
+  const active = bt.players.filter((p) => !isUnavailable(p));
+  const out = bt.players.filter(isUnavailable);
+  const avg = pre && bt.players.some((p) => p.seasonAvg);
+  const flash = (id: string, key: string) => flashes.has(`p:${gameId}:${id}:${key}`);
+
+  const head = avg
+    ? ["Jugador", "PTS", "REB", "AST", "3PM", "TOV", "MIN"]
+    : ["Jugador", "MIN", "PTS", "REB", "AST", "3PM", "TOV", "STL", "BLK", "FG", "3P%", "+/-"];
+
+  const cell = (p: PlayerLine, key: string) => {
+    const k = flash(p.id, key);
+    if (avg) {
+      const v = p.seasonAvg?.[key as "pts" | "reb" | "ast" | "tpm" | "tov" | "min"];
+      return <FlashNum value={v ?? null} flash={k} decimals={1} className="text-slate-200" />;
+    }
+    switch (key) {
+      case "fg":
+        return <span className={k ? "flash-green" : ""}>{num(p.fgm)}-{num(p.fga)}</span>;
+      case "tpPct":
+        return <FlashNum value={p.tpPct} flash={k} decimals={1} className="text-slate-300" />;
+      case "pm":
+        return (
+          <FlashNum
+            value={p.pm}
+            flash={k}
+            className={p.pm && p.pm > 0 ? "text-emerald-400" : p.pm && p.pm < 0 ? "text-red-400" : "text-slate-300"}
+          />
+        );
+      default:
+        return (
+          <FlashNum
+            value={p[key as keyof PlayerLine] as number | null}
+            flash={k}
+            className={key === "pts" ? "font-bold text-white" : "text-slate-300"}
+          />
+        );
+    }
+  };
+
+  const cols = avg
+    ? (["pts", "reb", "ast", "tpm", "tov", "min"] as const)
+    : (["min", "pts", "reb", "ast", "tpm", "tov", "stl", "blk", "fg", "tpPct", "pm"] as const);
+
+  return (
+    <div className="space-y-3">
+      <div className="scroll-x rounded-xl border border-slate-800 bg-slate-900">
+        <table className="stat-table w-full">
+          <thead>
+            <tr>
+              <th>Jugador</th>
+              {head.slice(1).map((h) => <th key={h}>{h}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {active.length ? active.map((p) => (
+              <tr key={p.id}>
+                <td>
+                  <button
+                    type="button"
+                    onClick={() => onPlayer(p.id)}
+                    className={`flex w-full items-center gap-1.5 text-left hover:text-orange-400 ${!p.dnp && p.pts !== null && p.pts >= 25 ? "text-orange-300 font-semibold" : "text-slate-100"}`}
+                  >
+                    <span className="truncate">{p.name}</span>
+                    <span className="shrink-0 text-[10px] text-slate-500">
+                      {p.pos}{p.starter ? " · T" : ""}
+                    </span>
+                    {availabilityBadge(p)}
+                  </button>
+                  {p.injuryDetail && <div className="text-[10px] text-amber-400/80">{p.injuryDetail}</div>}
+                </td>
+                {cols.map((key) => <td key={key}>{cell(p, key)}</td>)}
+              </tr>
+            )) : (
+              <tr><td colSpan={head.length} className="py-6 text-center text-xs text-slate-500">
+                {pre ? "Plantilla no disponible todavía." : "Sin jugadores activos reportados."}
+              </td></tr>
+            )}
+          </tbody>
+          {!pre && active.length > 0 && (
+            <tfoot>
+              <tr>
+                <td>Equipo</td>
+                {cols.map((key) => {
+                  let v: string | number = "";
+                  if (key === "fg") v = `${num(bt.totals.fgm)}-${num(bt.totals.fga)}`;
+                  else if (key === "tpPct") v = pct(bt.totals.tpPct);
+                  else if (key === "pm" || key === "min") v = "–";
+                  else v = num(bt.totals[key as keyof typeof bt.totals] as number | null);
+                  return <td key={key}>{v}</td>;
+                })}
+              </tr>
+            </tfoot>
+          )}
+        </table>
+      </div>
+      {avg && <p className="text-[11px] text-slate-600">Promedios de temporada actualizados previo al partido. Los stats en vivo aparecerán al comenzar.</p>}
+
+      {out.length > 0 && (
+        <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
+          <div className="text-xs font-bold uppercase tracking-wide text-amber-300">
+            Lesionados / Out / Doubtful · {out.length}
+          </div>
+          {!hideOut && (
+            <ul className="mt-2 space-y-1.5">
+              {out.map((p) => (
+                <li key={p.id} className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
+                  <button type="button" onClick={() => onPlayer(p.id)} className="font-semibold hover:text-orange-400">{p.name}</button>
+                  {availabilityBadge(p)}
+                  {p.reason || p.injuryDetail ? <span className="text-slate-500">· {p.reason || p.injuryDetail}</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function LineScore({ d }: { d: GameDetail }) {
+  const ordered = [...d.teams].sort((a, b) => (a.homeAway === "away" ? -1 : 1) - (b.homeAway === "away" ? -1 : 1));
+  const maxP = Math.max(4, ...ordered.map((t) => (t.team.linescores ?? []).length));
+  return (
+    <div className="scroll-x rounded-lg border border-slate-800/80">
+      <table className="stat-table w-full max-w-md" style={{ minWidth: 260 }}>
+        <thead>
+          <tr>
+            <th style={{ minWidth: 56 }}></th>
+            {Array.from({ length: maxP }, (_, i) => <th key={i}>{i < 4 ? `Q${i + 1}` : `OT${i - 3}`}</th>)}
+            <th>T</th>
+          </tr>
+        </thead>
+        <tbody>
+          {ordered.map((t) => (
+            <tr key={t.team.id}>
+              <td className="font-bold">{t.team.abbr}</td>
+              {Array.from({ length: maxP }, (_, i) => <td key={i}>{(t.team.linescores ?? [])[i] ?? "–"}</td>)}
+              <td className="font-extrabold text-white">{num(t.team.score)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function BookTable({ books, awayAbbr, homeAbbr, source }: {
+  books: BookOdds[] | undefined;
+  awayAbbr: string;
+  homeAbbr: string;
+  source: string;
+}) {
+  const list = books ?? [];
+  if (!list.length) return null;
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h4 className="text-sm font-bold text-slate-100">Comparativa de casas</h4>
+        <span className="text-[11px] text-slate-500">
+          {source === "the-odds-api" ? "The Odds API · precios por casa" : "ESPN / DraftKings (configura ODDS_API_KEY para más casas)"}
+        </span>
+      </div>
+      <div className="scroll-x mt-2 rounded-lg border border-slate-800">
+        <table className="stat-table w-full" style={{ minWidth: 500 }}>
+          <thead>
+            <tr>
+              <th>Casa</th>
+              <th>ML {awayAbbr}</th>
+              <th>ML {homeAbbr}</th>
+              <th>Spread {homeAbbr}</th>
+              <th>Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((b) => (
+              <tr key={b.book}>
+                <td className="font-semibold text-slate-200">{b.book}</td>
+                <td>{num(b.moneyline.away, 2)}</td>
+                <td>{num(b.moneyline.home, 2)}</td>
+                <td>
+                  {b.spread ? `${sign(b.spread.home)} (${num(b.spread.homePrice, 2)} / ${num(b.spread.awayPrice, 2)})` : "–"}
+                </td>
+                <td>
+                  {b.total ? `${b.total.line} (O ${num(b.total.over, 2)} / U ${num(b.total.under, 2)})` : "–"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+interface ManualRef {
+  house: "Stake" | "Raza.do" | "Otra";
+  market: string;
+  player: string;
+  line: string;
+  odds: string;
+}
+const EMPTY_REF: ManualRef = { house: "Stake", market: "points", player: "", line: "", odds: "" };
+const MARKETS = [
+  ["points", "Puntos (PTS)"], ["rebounds", "Rebotes (REB)"], ["assists", "Asistencias (AST)"],
+  ["threes", "3PM"], ["pra", "PRA"], ["spread", "Spread"], ["total", "Total"],
+];
+
+function ManualReference({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) => void }) {
+  const key = `nba:manual:${d.game.id}`;
+  const [ref, setRef] = useState<ManualRef>(() => {
+    try {
+      const raw = localStorage.getItem(key);
+      return raw ? { ...EMPTY_REF, ...JSON.parse(raw) } : EMPTY_REF;
+    } catch { return EMPTY_REF; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem(key, JSON.stringify(ref)); } catch { /* Safari privado */ }
+  }, [key, ref]);
+
+  const manualLine = parseFloat(ref.line.replace(",", "."));
+  const manualOdds = parseFloat(ref.odds.replace(",", "."));
+  const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+
+  const match = useMemo((): Opportunity | undefined => {
+    const bets = d.bets;
+    if (["spread", "total"].includes(ref.market)) {
+      return bets.find((b) => b.kind === ref.market);
+    }
+    const stat = ref.market === "threes" ? "tpm" : ref.market === "pra" ? "pra" : ref.market === "rebounds" ? "reb" : ref.market === "assists" ? "ast" : "pts";
+    const q = norm(ref.player);
+    const props = bets.filter((b) => b.kind === "prop" && b.stat === stat);
+    if (q) {
+      const exact = props.find((b) => norm(b.player ?? "").includes(q) || q.includes(norm(b.player ?? "")));
+      if (exact) return exact;
+    }
+    return props.sort((a, b) => b.probability - a.probability)[0];
+  }, [d.bets, ref.market, ref.player]);
+
+  const lineDiff = match && Number.isFinite(manualLine) && match.line !== null ? manualLine - match.line : null;
+  const ev = match && Number.isFinite(manualOdds) && manualOdds > 1 ? (match.probability / 100) * manualOdds - 1 : null;
+  const implied = Number.isFinite(manualOdds) && manualOdds > 1 ? 100 / manualOdds : null;
+
+  const set = <K extends keyof ManualRef>(k: K, v: ManualRef[K]) => setRef((r) => ({ ...r, [k]: v }));
+
+  return (
+    <div className="rounded-xl border border-sky-500/25 bg-sky-500/5 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-sm font-bold text-slate-100">Referencia manual · {ref.house}</h4>
+        <span className="text-[11px] text-slate-500">opcional · comparación local</span>
+      </div>
+      <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
+        Introduce la línea que ves en <b>Stake</b>, <b>Raza.do</b> u otra casa para compararla con el modelo y las cuotas disponibles. No se consulta ni scrapinga ninguna casa externa.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+        <label className="text-[11px] text-slate-400">
+          Casa de referencia
+          <select value={ref.house} onChange={(e) => set("house", e.target.value as ManualRef["house"])} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-100">
+            <option>Stake</option><option>Raza.do</option><option>Otra</option>
+          </select>
+        </label>
+        <label className="text-[11px] text-slate-400">
+          Mercado
+          <select value={ref.market} onChange={(e) => set("market", e.target.value)} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-100">
+            {MARKETS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+        <label className="text-[11px] text-slate-400">
+          Línea vista
+          <input inputMode="decimal" value={ref.line} onChange={(e) => set("line", e.target.value)} placeholder="22.5" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-100" />
+        </label>
+        <label className="text-[11px] text-slate-400">
+          Cuota decimal (opc.)
+          <input inputMode="decimal" value={ref.odds} onChange={(e) => set("odds", e.target.value)} placeholder="1.90" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-100" />
+        </label>
+        <label className="col-span-2 text-[11px] text-slate-400 sm:col-span-1">
+          Jugador (props)
+          <input value={ref.player} onChange={(e) => set("player", e.target.value)} placeholder="Nombre" className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-100" />
+        </label>
+      </div>
+      {match && (
+        <div className="mt-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-slate-200">Referencia del modelo:</span>
+            {match.playerId ? (
+              <button type="button" onClick={() => onPlayer(match.playerId!)} className="font-semibold text-orange-400 hover:underline">{match.pick}</button>
+            ) : <span className="font-semibold text-orange-400">{match.pick}</span>}
+            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[11px] font-bold text-white">{num(match.probability, 1)}%</span>
+            {match.line !== null && <span className="text-slate-400">Línea base {match.line}</span>}
+            {match.hasRealOdds && <span className="text-slate-400">Mejor cuota {num(match.odds, 2)} ({match.book})</span>}
+          </div>
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-slate-400">
+            {lineDiff !== null && (
+              <span>Diferencia de línea vs {ref.house}: <b className={Math.abs(lineDiff) < 0.01 ? "text-slate-200" : "text-sky-300"}>{sign(lineDiff)}</b></span>
+            )}
+            {implied !== null && <span>Implicita {num(implied, 1)}%</span>}
+            {ev !== null && (
+              <span>EV con tu cuota: <b className={ev > 0 ? "text-emerald-400" : "text-red-400"}>{sign(Math.round(ev * 1000) / 10)}%</b></span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) => void }) {
+  const gameBets = d.bets.filter((b) => b.kind !== "prop");
+  const props = d.bets.filter((b) => b.kind === "prop");
+  const away = d.teams.find((t) => t.homeAway === "away")?.team;
+  const home = d.teams.find((t) => t.homeAway === "home")?.team;
+  const [onlyValue, setOnlyValue] = useState(false);
+  const visible = (arr: Opportunity[]) => (onlyValue ? arr.filter((b) => b.value) : arr);
+
+  return (
+    <div className="tab-enter space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2.5">
+        <div className="text-xs text-slate-400">
+          <b className="text-slate-200">{d.bets.length}</b> recomendaciones de este partido ·
+          líneas PTS, REB, AST, 3PM y PRA · tendencias L5 / L10 / temporada
+        </div>
+        <label className="flex items-center gap-2 text-xs text-slate-300">
+          <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
+          Solo valor (EV+)
+        </label>
+      </div>
+
+      {d.bets.length === 0 && (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm text-slate-400">
+          No hay recomendaciones activas para este partido (disponibles antes del inicio).
+        </div>
+      )}
+
+      {gameBets.length > 0 && (
+        <section>
+          <h3 className="mb-2 text-sm font-bold uppercase tracking-wider text-slate-400">Mercados del partido</h3>
+          <div className="grid gap-3 md:grid-cols-2">{visible(gameBets).map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
+        </section>
+      )}
+
+      {(["away", "home"] as const).map((side) => {
+        const list = visible(props.filter((p) => p.teamSide === side));
+        const team = side === "away" ? away : home;
+        if (!list.length) return null;
+        return (
+          <section key={side}>
+            <h3 className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-400">
+              {team?.logo && <TeamLogo src={team.logo} size={20} />}
+              Props · {side === "away" ? "Equipo Visitante" : "Equipo Local"} ({team?.abbr ?? ""})
+              <span className="text-slate-600">({list.length})</span>
+            </h3>
+            <div className="grid gap-3 md:grid-cols-2">{list.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
+          </section>
+        );
+      })}
+      {visible(props.filter((p) => !p.teamSide)).length > 0 && (
+        <section>
+          <h3 className="mb-2 text-sm font-bold uppercase tracking-wider text-slate-400">Otros props</h3>
+          <div className="grid gap-3 md:grid-cols-2">
+            {visible(props.filter((p) => !p.teamSide)).map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}
+          </div>
+        </section>
+      )}
+
+      <BookTable books={d.odds?.books} awayAbbr={away?.abbr ?? "V"} homeAbbr={home?.abbr ?? "L"} source={d.oddsSource} />
+      <ManualReference d={d} onPlayer={onPlayer} />
+    </div>
+  );
+}
+
+export function GameDetailView({
+  d,
+  tab,
+  onTab,
+  hideOut,
+  onHideOut,
+  flashes,
+  onPlayer,
+  onBack,
+}: {
+  d: GameDetail;
+  tab: GameTab;
+  onTab: (t: GameTab) => void;
+  hideOut: boolean;
+  onHideOut: (v: boolean) => void;
+  flashes: Set<string>;
+  onPlayer: (id: string) => void;
+  onBack: () => void;
+}) {
+  const away = d.teams.find((t) => t.homeAway === "away");
+  const home = d.teams.find((t) => t.homeAway === "home");
+  const scoreFlash = (side: string) => flashes.has(`score:${d.game.id}:${side}`);
+  const statusTxt = d.game.status === "in"
+    ? <span className="inline-flex items-center gap-1.5 font-bold text-red-400"><span className="live-dot">●</span> EN VIVO · {d.game.statusText}</span>
+    : d.game.status === "post"
+      ? "Final"
+      : `${localTime(d.game.startTime)} (hora local)`;
+  const tabs: [GameTab, string][] = [
+    ["away", `Visitante · ${away?.team.abbr ?? ""}`],
+    ["home", `Local · ${home?.team.abbr ?? ""}`],
+    ["bets", `Apuestas y Props${d.bets.length ? ` · ${d.bets.length}` : ""}`],
+  ];
+
+  return (
+    <div className="view-enter space-y-4">
+      <button type="button" onClick={onBack} className="text-sm font-medium text-slate-400 hover:text-orange-400">← Partidos</button>
+
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+          <StatusBadge g={{ status: d.game.status, statusText: d.game.statusText, startTime: d.game.startTime }} />
+          <span className="min-w-0 truncate">{statusTxt} · {d.game.venue}</span>
+        </div>
+        <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
+          {[away, home].map((bt, i) => bt && (
+            <div key={bt.homeAway} className="contents">
+              {i === 1 && <div className="text-lg text-slate-600">@</div>}
+              <div className="min-w-0">
+                <TeamLogo src={bt.team.logo} size={56} alt={bt.team.name} />
+                <div className="mt-1 truncate text-xs font-semibold text-slate-200 sm:text-base">{bt.team.name}</div>
+                <div className="text-3xl font-extrabold tabular-nums text-white sm:text-5xl">
+                  {d.game.status === "pre" ? "–" : <FlashNum value={bt.team.score} flash={scoreFlash(bt.homeAway)} />}
+                </div>
+                <div className="text-[11px] text-slate-500">{bt.team.record}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+        {d.game.status !== "pre" && <div className="mt-4 flex justify-center"><LineScore d={d} /></div>}
+        {d.odds && d.game.status === "pre" && (
+          <div className="mt-3 rounded-lg bg-slate-800/50 px-3 py-2 text-[11px] text-slate-400">
+            Líneas ({d.odds.book}):{" "}
+            {d.odds.spread && `Spread ${home?.team.abbr} ${sign(d.odds.spread.home)} · `}
+            {d.odds.total && `Total ${d.odds.total.line} · `}
+            ML {away?.team.abbr} {num(d.odds.moneyline.away, 2)} / {home?.team.abbr} {num(d.odds.moneyline.home, 2)}
+          </div>
+        )}
+      </div>
+
+      {/* Pestañas organizadas por equipo y apuestas del partido */}
+      <div className="scroll-x no-scrollbar -mx-1 px-1">
+        <div role="tablist" className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
+          {tabs.map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={tab === id}
+              onClick={() => onTab(id)}
+              className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold sm:text-sm ${tab === id ? "bg-orange-500 text-slate-950 shadow-sm" : "text-slate-300 hover:bg-slate-800"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {tab !== "bets" && (
+        <div className="tab-enter">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+              {tab === "away" ? "Equipo Visitante" : "Equipo Local"} · {tab === "away" ? away?.team.name : home?.team.name}
+            </h2>
+            <label className="flex items-center gap-2 text-[11px] text-slate-400">
+              <input type="checkbox" checked={hideOut} onChange={(e) => onHideOut(e.target.checked)} className="accent-orange-500" />
+              Ocultar lesionados / Out / Doubtful
+            </label>
+          </div>
+          {tab === "away" && away && (
+            <PlayerTable bt={away} gameId={d.game.id} pre={d.game.status === "pre"} hideOut={hideOut} flashes={flashes} onPlayer={onPlayer} />
+          )}
+          {tab === "home" && home && (
+            <PlayerTable bt={home} gameId={d.game.id} pre={d.game.status === "pre"} hideOut={hideOut} flashes={flashes} onPlayer={onPlayer} />
+          )}
+          <p className="mt-2 text-[11px] text-slate-600">
+            Toca un jugador para ver historial, promedios y tendencia. Lesionados / Out / Doubtful se excluyen del equipo activo y se muestran por separado si los reporta ESPN.
+          </p>
+        </div>
+      )}
+
+      {tab === "bets" && <BetsSection d={d} onPlayer={onPlayer} />}
+    </div>
+  );
+}

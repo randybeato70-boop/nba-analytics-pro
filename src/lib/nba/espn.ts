@@ -6,6 +6,9 @@ import type {
   BoxTeam,
   Game,
   GameOdds,
+  AvailabilityStatus,
+  BookOdds,
+  InjuryReport,
   Leader,
   LogGame,
   PlayerLine,
@@ -77,37 +80,103 @@ export async function fetchScoreboard(date: string): Promise<Game[]> {
   });
 }
 
-function parseOddsFromPickcenter(pc: any): GameOdds | null {
-  const o = Array.isArray(pc) ? pc.find((x: any) => x.spread !== undefined || x.homeTeamOdds) : null;
-  if (!o) return null;
+function bookFromPickcenter(o: any): BookOdds | null {
   const home = o.homeTeamOdds ?? {};
   const away = o.awayTeamOdds ?? {};
   const spreadHome = num(o.spread);
+  const total = num(o.overUnder);
+  const moneyline = {
+    home: americanToDecimal(home.moneyLine),
+    away: americanToDecimal(away.moneyLine),
+  };
+  const spread =
+    spreadHome === null
+      ? null
+      : {
+          home: spreadHome,
+          homePrice: americanToDecimal(home.spreadOdds),
+          awayPrice: americanToDecimal(away.spreadOdds),
+        };
+  const tot =
+    total === null
+      ? null
+      : {
+          line: total,
+          over: americanToDecimal(o.overOdds),
+          under: americanToDecimal(o.underOdds),
+        };
+  if (!moneyline.home && !moneyline.away && !spread && !tot) return null;
+  return {
+    book: o.provider?.name ?? "ESPN BET",
+    moneyline,
+    spread,
+    total: tot,
+  };
+}
+
+function parseOddsFromPickcenter(pc: any): GameOdds | null {
+  const list: any[] = Array.isArray(pc) ? pc : pc ? [pc] : [];
+  const books = list
+    .filter((x: any) => x.spread !== undefined || x.homeTeamOdds)
+    .map(bookFromPickcenter)
+    .filter((x: BookOdds | null): x is BookOdds => x !== null);
+  if (!books.length) return null;
+  const o = list.find((x: any) => x.spread !== undefined || x.homeTeamOdds);
   return {
     source: "espn",
-    book: o.provider?.name ?? "ESPN BET",
-    moneyline: {
-      home: americanToDecimal(home.moneyLine),
-      away: americanToDecimal(away.moneyLine),
-    },
-    spread:
-      spreadHome === null
-        ? null
-        : {
-            home: spreadHome,
-            homePrice: americanToDecimal(home.spreadOdds),
-            awayPrice: americanToDecimal(away.spreadOdds),
-          },
-    total:
-      num(o.overUnder) === null
-        ? null
-        : {
-            line: Number(o.overUnder),
-            over: americanToDecimal(o.overOdds),
-            under: americanToDecimal(o.underOdds),
-          },
+    eventId: undefined,
+    ...books[0],
+    books,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** Normaliza textos de disponibilidad de ESPN (Out, Doubtful, Questionable…). */
+export function parseAvailability(raw: unknown): AvailabilityStatus | undefined {
+  const s = String(raw ?? "").toLowerCase().trim();
+  if (!s) return undefined;
+  if (/\b(out|injured reserve|ir|suspended)\b/.test(s)) return "out";
+  if (/\bdoubtful\b/.test(s)) return "doubtful";
+  if (/\bquestionable\b|\bgtd\b|\bgame ?time decision\b/.test(s)) return "questionable";
+  if (/\bprobable\b/.test(s)) return "probable";
+  if (/\b(active|playing|available)\b/.test(s)) return "active";
+  if (/\bdnp\b|did not play/.test(s)) return "dnp";
+  return undefined;
+}
+
+/** Extrae el reporte de lesiones del summary de ESPN (s.injuries). */
+export function parseInjuries(data: any): InjuryReport[] {
+  const groups: any[] = Array.isArray(data?.injuries) ? data.injuries : [];
+  const out: InjuryReport[] = [];
+  const seen = new Set<string>();
+  for (const g of groups) {
+    const teamId = String(g?.team?.id ?? g?.teamId ?? "");
+    const entries: any[] = Array.isArray(g?.injuries)
+      ? g.injuries
+      : Array.isArray(g?.athletes)
+        ? g.athletes
+        : [];
+    for (const e of entries) {
+      const a = e?.athlete ?? e;
+      const playerId = String(a?.id ?? e?.id ?? "");
+      if (!playerId || seen.has(`${teamId}:${playerId}`)) continue;
+      const rawStatus = e?.status ?? e?.injuryStatus ?? e?.type ?? "";
+      const status =
+        parseAvailability(rawStatus) ??
+        (e?.details ? parseAvailability(e.details) : undefined) ??
+        "questionable";
+      if (status === "active" || status === "probable") continue;
+      seen.add(`${teamId}:${playerId}`);
+      out.push({
+        teamId,
+        playerId,
+        name: a?.displayName ?? a?.fullName ?? "",
+        status,
+        detail: e?.details ?? e?.description ?? e?.injury?.details ?? "",
+      });
+    }
+  }
+  return out;
 }
 
 const KEYMAP = {
@@ -154,6 +223,8 @@ export async function fetchSummary(eventId: string): Promise<SummaryParsed> {
     headerTeams[String(c.team.id)] = { c, lite: teamLite(c) };
   }
 
+  const injuries = parseInjuries(s);
+  const injByPlayer = new Map(injuries.map((i) => [`${i.teamId}:${i.playerId}`, i]));
   const teams: BoxTeam[] = [];
   for (const tp of s.boxscore?.players ?? []) {
     const tid = String(tp.team.id);
@@ -173,16 +244,21 @@ export async function fetchSummary(eventId: string): Promise<SummaryParsed> {
       const [tpm, tpa] = split(get("threePointFieldGoalsMade-threePointFieldGoalsAttempted"));
       const [ftm, fta] = split(get("freeThrowsMade-freeThrowsAttempted"));
       const dnp = !!a.didNotPlay || !a.stats?.length;
+      const playerId = String(a.athlete.id);
+      const inj = injByPlayer.get(`${tid}:${playerId}`);
+      const reason = a.reason ?? inj?.detail ?? "";
       const base = emptyLine();
       const line: PlayerLine = {
-        id: String(a.athlete.id),
+        id: playerId,
         name: a.athlete.displayName,
         pos: a.athlete.position?.abbreviation ?? "",
         jersey: a.athlete.jersey ?? "",
         headshot: a.athlete.headshot?.href ?? "",
         starter: !!a.starter,
         dnp,
-        reason: a.reason ?? "",
+        reason,
+        availability: inj?.status ?? (dnp ? parseAvailability(reason) ?? "dnp" : undefined),
+        injuryDetail: inj?.detail || (dnp && reason && !/dnp/i.test(reason) ? reason : undefined),
         ...base,
       };
       if (!dnp) {
@@ -257,6 +333,8 @@ export async function fetchSummary(eventId: string): Promise<SummaryParsed> {
       },
       teams,
       odds,
+      injuries,
+      updatedAt: new Date().toISOString(),
     },
     odds,
   };
@@ -374,10 +452,26 @@ export async function fetchTeamIds(): Promise<string[]> {
   return teams.map((t: any) => String(t.team.id));
 }
 
-export async function fetchRoster(teamId: string): Promise<{ id: string; name: string }[]> {
+export interface RosterPlayer {
+  id: string;
+  name: string;
+  pos: string;
+  jersey: string;
+  headshot: string;
+  injuryStatus: string;
+}
+
+export async function fetchRoster(teamId: string): Promise<RosterPlayer[]> {
   const { data } = await getJson(`${SITE}/teams/${teamId}/roster`);
   const list: any[] = Array.isArray(data.athletes)
     ? data.athletes.flatMap((x: any) => (x.items ? x.items : [x]))
     : [];
-  return list.map((a) => ({ id: String(a.id), name: a.displayName ?? a.fullName }));
+  return list.map((a) => ({
+    id: String(a.id),
+    name: a.displayName ?? a.fullName,
+    pos: a.position?.abbreviation ?? "",
+    jersey: a.jersey ?? "",
+    headshot: a.headshot?.href ?? "",
+    injuryStatus: a.injuries?.[0]?.status ?? "",
+  }));
 }

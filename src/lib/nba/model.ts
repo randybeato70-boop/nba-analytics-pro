@@ -75,7 +75,15 @@ export function shrink(modelP: number, marketP: number | null): number {
   return clamp(p, 0.02, 0.98);
 }
 
-export type StatKey = "pts" | "reb" | "ast";
+export type StatKey = "pts" | "reb" | "ast" | "tpm" | "pra";
+
+export const statValue = (g: LogGame, stat: StatKey): number | null => {
+  if (stat === "pra") {
+    if (g.pts === null && g.reb === null && g.ast === null) return null;
+    return (g.pts ?? 0) + (g.reb ?? 0) + (g.ast ?? 0);
+  }
+  return g[stat];
+};
 
 export interface PropEstimate {
   mu: number;
@@ -97,19 +105,19 @@ export function propModel(
   isHome: boolean,
   oppFactor: number,
 ): PropEstimate | null {
-  const played = log.filter((g) => (g.min ?? 0) > 0 && g[stat] !== null);
+  const played = log.filter((g) => (g.min ?? 0) > 0 && statValue(g, stat) !== null);
   if (played.length < 8) return null;
-  const vals = played.map((g) => g[stat] as number);
+  const vals = played.map((g) => statValue(g, stat) as number);
   const l5 = mean(vals.slice(0, 5));
   const l10 = mean(vals.slice(0, 10));
   const season = mean(vals);
   const base = blend(l5, l10, season);
-  const loc = played.filter((g) => g.home === isHome).map((g) => g[stat] as number);
+  const loc = played.filter((g) => g.home === isHome).map((g) => statValue(g, stat) as number);
   const locAdj =
     loc.length >= 5 ? clamp(0.5 * (mean(loc) - season), -0.08 * season, 0.08 * season) : 0;
-  const defW = stat === "pts" ? 0.6 : 0.3;
+  const defW = stat === "pts" || stat === "pra" ? 0.6 : 0.3;
   const mu = (base + locAdj) * (1 + defW * (oppFactor - 1));
-  const sd = Math.max(std(vals.slice(0, 20)), 0.15 * mu, 1);
+  const sd = Math.max(std(vals.slice(0, 20)), stat === "tpm" ? 0.4 : 0.15 * mu, 0.5);
   const pNorm = 1 - normCdf((line - mu) / sd);
   const last10 = vals.slice(0, 10);
   const hit10 = last10.filter((v) => v > line).length / last10.length;
@@ -128,7 +136,12 @@ export function makeOpp(
   base: Pick<
     Opportunity,
     "id" | "kind" | "market" | "pick" | "gameId" | "matchup" | "startTime" | "line" | "book" | "explanation"
-  > & { player?: string; playerId?: string },
+  > & {
+    player?: string;
+    playerId?: string;
+    teamSide?: "home" | "away";
+    stat?: StatKey;
+  },
   prob: number, // 0-1
   odds: number | null,
 ): Opportunity {

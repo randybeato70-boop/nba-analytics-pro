@@ -10,6 +10,17 @@ export interface TeamLite {
   linescores?: number[];
 }
 
+export interface BookOdds {
+  book: string;
+  moneyline: { home: number | null; away: number | null };
+  spread: {
+    home: number; // línea del local (ej. -4.5)
+    homePrice: number | null;
+    awayPrice: number | null;
+  } | null;
+  total: { line: number; over: number | null; under: number | null } | null;
+}
+
 export interface GameOdds {
   source: string; // "the-odds-api" | "espn"
   book: string;
@@ -21,7 +32,25 @@ export interface GameOdds {
     awayPrice: number | null;
   } | null;
   total: { line: number; over: number | null; under: number | null } | null;
+  /** Cuotas por casa de apuestas para comparar (DraftKings, FanDuel, BetMGM, Caesars, Pinnacle…). */
+  books?: BookOdds[];
   updatedAt: string;
+}
+
+export type AvailabilityStatus =
+  | "active"
+  | "questionable"
+  | "probable"
+  | "doubtful"
+  | "out"
+  | "dnp";
+
+export interface InjuryReport {
+  teamId: string;
+  playerId: string;
+  name: string;
+  status: AvailabilityStatus;
+  detail: string;
 }
 
 export interface Leader {
@@ -55,6 +84,14 @@ export interface PlayerLine {
   starter: boolean;
   dnp: boolean;
   reason: string;
+  /** Estado reportado por ESPN (Out / Doubtful / Questionable / Probable / Active). */
+  availability?: AvailabilityStatus;
+  /** Detalle de la lesión o motivo de no jugar, si ESPN lo reporta. */
+  injuryDetail?: string;
+  /** Promedios de temporada / últimos 5 / últimos 10 (útiles antes del partido). */
+  seasonAvg?: Partial<Pick<PlayerLine, "pts" | "reb" | "ast" | "tpm" | "tov" | "min">>;
+  l5Avg?: Partial<Pick<PlayerLine, "pts" | "reb" | "ast" | "tpm" | "tov" | "min">>;
+  l10Avg?: Partial<Pick<PlayerLine, "pts" | "reb" | "ast" | "tpm" | "tov" | "min">>;
   min: number | null;
   pts: number | null;
   reb: number | null;
@@ -94,7 +131,18 @@ export interface BoxScore {
   };
   teams: BoxTeam[];
   odds: GameOdds | null;
+  injuries?: InjuryReport[];
+  updatedAt?: string;
 }
+
+/** Respuesta completa de un partido: box score + disponibilidad + apuestas de ESE juego. */
+export interface GameDetail extends BoxScore {
+  bets: Opportunity[];
+  propsMode: "real" | "referencia";
+  oddsSource: "the-odds-api" | "espn";
+}
+
+export type PropMarket = "points" | "rebounds" | "assists" | "threes" | "pra";
 
 export interface LogGame {
   eventId: string;
@@ -133,6 +181,8 @@ export interface Opportunity {
   startTime: string;
   player?: string;
   playerId?: string;
+  teamSide?: "home" | "away";
+  stat?: "pts" | "reb" | "ast" | "tpm" | "pra";
   line: number | null;
   odds: number | null; // cuota decimal
   book: string;

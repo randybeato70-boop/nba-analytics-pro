@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { cached, setValue } from "./cache";
 import { getJson } from "./http";
-import type { GameOdds } from "./types";
+import type { BookOdds, GameOdds, PropMarket } from "./types";
 import { round } from "./stats";
 
 const BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba";
@@ -9,10 +9,32 @@ const BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba";
 export const oddsKey = () => (process.env.ODDS_API_KEY ?? "").trim();
 export const oddsEnabled = () => oddsKey().length > 0;
 const REGIONS = process.env.ODDS_REGIONS ?? "us";
-const FEATURED_TTL = Number(process.env.ODDS_TTL_MINUTES ?? 30) * 60;
-const PROPS_TTL = Number(process.env.ODDS_PROPS_TTL_MINUTES ?? 120) * 60;
+/** Caché más larga para proteger la cuota gratuita (solo se consulta al expirar). */
+const FEATURED_TTL = Number(process.env.ODDS_TTL_MINUTES ?? 45) * 60;
+const PROPS_TTL = Number(process.env.ODDS_PROPS_TTL_MINUTES ?? 180) * 60;
+const PROP_MARKETS = (
+  process.env.ODDS_PROP_MARKETS ??
+  "player_points,player_rebounds,player_assists,player_threes,player_points_rebounds_assists"
+)
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .join(",");
 export const propsEnabled = () =>
   oddsEnabled() && (process.env.ODDS_PROPS_ENABLED ?? "true") !== "false";
+
+/** Casas confiables priorizadas al mostrar comparativas (sin inventar datos). */
+export const TRUSTED_BOOKS = [
+  "DraftKings",
+  "FanDuel",
+  "BetMGM",
+  "Caesars",
+  "Pinnacle",
+  "PointsBet",
+  "Bally Bet",
+  "ESPN BET",
+  "BetRivers",
+];
 
 async function oddsGet(path: string, params: Record<string, string>) {
   const qs = new URLSearchParams({
@@ -45,6 +67,50 @@ function mostCommon(vals: number[]): number | null {
   let n = 0;
   for (const [v, k] of c) if (k > n) { best = v; n = k; }
   return best;
+}
+
+/** Comparativa por casa en la línea de consenso (mismo número que se muestra en la app). */
+function booksFromEvent(ev: any, spreadLine: number | null, totalLine: number | null): BookOdds[] {
+  const out: BookOdds[] = [];
+  for (const b of ev.bookmakers ?? []) {
+    const moneyline = { home: null as number | null, away: null as number | null };
+    let spread: BookOdds["spread"] = null;
+    let total: BookOdds["total"] = null;
+    for (const m of b.markets ?? []) {
+      if (m.key === "h2h") {
+        for (const o of m.outcomes ?? []) {
+          if (o.name === ev.home_team) moneyline.home = o.price;
+          if (o.name === ev.away_team) moneyline.away = o.price;
+        }
+      }
+      if (m.key === "spreads" && spreadLine !== null) {
+        const home = (m.outcomes ?? []).find((o: any) => o.name === ev.home_team && o.point === spreadLine);
+        const away = (m.outcomes ?? []).find((o: any) => o.name === ev.away_team && o.point === -spreadLine);
+        if (home || away) {
+          spread = {
+            home: spreadLine,
+            homePrice: home?.price ?? null,
+            awayPrice: away?.price ?? null,
+          };
+        }
+      }
+      if (m.key === "totals" && totalLine !== null) {
+        const over = (m.outcomes ?? []).find((o: any) => o.name === "Over" && o.point === totalLine);
+        const under = (m.outcomes ?? []).find((o: any) => o.name === "Under" && o.point === totalLine);
+        if (over || under) {
+          total = { line: totalLine, over: over?.price ?? null, under: under?.price ?? null };
+        }
+      }
+    }
+    if (!moneyline.home && !moneyline.away && !spread && !total) continue;
+    out.push({ book: b.title, moneyline, spread, total });
+  }
+  out.sort((a, b) => {
+    const ia = TRUSTED_BOOKS.indexOf(a.book);
+    const ib = TRUSTED_BOOKS.indexOf(b.book);
+    return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || a.book.localeCompare(b.book);
+  });
+  return out.slice(0, 10);
 }
 
 function parseEvent(ev: any): OddsApiGame {
@@ -111,6 +177,7 @@ function parseEvent(ev: any): OddsApiGame {
         awayPrice: sAway?.p ?? null,
       },
       total: totalLine === null ? null : { line: totalLine, over: tOver?.p ?? null, under: tUnder?.p ?? null },
+      books: booksFromEvent(ev, spreadLine, totalLine),
       updatedAt: new Date().toISOString(),
     },
   };
@@ -137,20 +204,22 @@ export async function getFeaturedOdds(force = false): Promise<OddsApiGame[]> {
 
 export interface PropLine {
   player: string;
-  market: "points" | "rebounds" | "assists";
+  market: PropMarket;
   line: number;
   over: number | null;
   under: number | null;
   book: string;
 }
 
-const MKT: Record<string, PropLine["market"]> = {
+const MKT: Record<string, PropMarket> = {
   player_points: "points",
   player_rebounds: "rebounds",
   player_assists: "assists",
+  player_threes: "threes",
+  player_points_rebounds_assists: "pra",
 };
 
-/** Props de jugador de un evento (3 créditos por evento y región). */
+/** Props de jugador de un evento (PTS/REB/AST/3PM/PRA), cacheados para proteger la cuota. */
 export async function getPlayerProps(eventId: string, force = false): Promise<PropLine[]> {
   if (!propsEnabled()) return [];
   try {
@@ -158,10 +227,17 @@ export async function getPlayerProps(eventId: string, force = false): Promise<Pr
       `oddsapi:props:${eventId}`,
       PROPS_TTL,
       async () => {
-        const data = await oddsGet(`/events/${eventId}/odds`, {
-          markets: "player_points,player_rebounds,player_assists",
-        });
-        const tmp: { player: string; market: PropLine["market"]; point: number; side: string; price: number; book: string }[] = [];
+        let data: any;
+        try {
+          ({ data } = await oddsGet(`/events/${eventId}/odds`, { markets: PROP_MARKETS }));
+        } catch (e) {
+          // Si algún mercado opcional (p. ej. 3PM/PRA) no está disponible, reintenta con los 3 básicos.
+          console.warn("[odds] reintentando props básicos", e instanceof Error ? e.message : e);
+          ({ data } = await oddsGet(`/events/${eventId}/odds`, {
+            markets: "player_points,player_rebounds,player_assists",
+          }));
+        }
+        const tmp: { player: string; market: PropMarket; point: number; side: string; price: number; book: string }[] = [];
         for (const b of data.bookmakers ?? []) {
           for (const m of b.markets ?? []) {
             const market = MKT[m.key];

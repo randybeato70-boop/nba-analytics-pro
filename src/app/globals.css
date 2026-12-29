@@ -1,1 +1,115 @@
 @import "tailwindcss";
+
+:root { color-scheme: dark; }
+
+html, body {
+  background: radial-gradient(1100px 520px at 50% -12%, #1e1b4b44, transparent), #020617;
+  color: #f1f5f9;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Transiciones suaves */
+.view-enter { animation: viewIn .28s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.card-enter { animation: cardIn .32s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes cardIn {
+  from { opacity: 0; transform: translateY(6px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.tab-enter { animation: tabIn .22s ease-out both; }
+@keyframes tabIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.flash-green {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 0 3px;
+  animation: flashGreen 1.5s ease-out both;
+}
+@keyframes flashGreen {
+  0% { background: rgba(16,185,129,.45); color: #6ee7b7; transform: scale(1.12); }
+  45% { background: rgba(16,185,129,.22); color: #6ee7b7; }
+  100% { background: transparent; transform: scale(1); }
+}
+.live-dot { animation: livePulse 1.3s ease-in-out infinite; }
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .35; transform: scale(.85); }
+}
+button, a, input, select { transition: background-color .18s ease, border-color .18s ease, color .18s ease, transform .12s ease; }
+button:active, a:active { transform: scale(.98); }
+
+/* Tablas: scroll horizontal fluido en iPhone sin cortar números ni columnas */
+.scroll-x { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: #334155 transparent; }
+.scroll-x::-webkit-scrollbar { height: 5px; }
+.scroll-x::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+.stat-table { border-collapse: separate; border-spacing: 0; min-width: 680px; }
+.stat-table th, .stat-table td {
+  padding: 8px 10px;
+  white-space: nowrap;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.stat-table th:first-child, .stat-table td:first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: #0b1222;
+  box-shadow: 1px 0 0 #1e293b;
+  min-width: 148px;
+}
+.stat-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #0f172a;
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+.stat-table thead th:first-child { z-index: 4; }
+.stat-table tbody tr { border-top: 1px solid #1e293b; }
+.stat-table tbody tr:hover td { background: #131d31; }
+.stat-table tbody tr:hover td:first-child { background: #131d31; }
+.stat-table tfoot td { border-top: 2px solid #334155; font-weight: 700; background: #0f172a; }
+
+/* Acordeones con apertura suave */
+details > summary { cursor: pointer; list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details[open] .details-body { animation: tabIn .2s ease-out both; }
+
+.ring {
+  --p: 50;
+  --c: #f97316;
+  width: 58px;
+  height: 58px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  background: conic-gradient(var(--c) calc(var(--p) * 1%), #1e293b 0);
+  position: relative;
+}
+.ring::after {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border-radius: 9999px;
+  background: #0b1222;
+}
+.ring span { position: relative; z-index: 1; font-weight: 800; font-size: 13px; font-variant-numeric: tabular-nums; }
+
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { scrollbar-width: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

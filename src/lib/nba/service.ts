@@ -7,6 +7,7 @@ import {
   fetchSummary,
   fetchTeamIds,
   fetchTeamResults,
+  parseAvailability,
   type PlayerInfo,
   type SummaryParsed,
 } from "./espn";
@@ -22,6 +23,7 @@ import {
   probOver,
   propModel,
   shrink,
+  statValue,
   type StatKey,
   type TeamForm,
 } from "./model";
@@ -33,7 +35,15 @@ import {
   type PropLine,
 } from "./odds";
 import { mean, normName, round, trendFromAverages } from "./stats";
-import type { BoxScore, Game, LogGame, Opportunity } from "./types";
+import type {
+  BoxScore,
+  Game,
+  GameDetail,
+  InjuryReport,
+  LogGame,
+  Opportunity,
+  PlayerLine,
+} from "./types";
 
 /* ───────────────────────── utilidades ───────────────────────── */
 
@@ -56,7 +66,7 @@ const lastWord = (s: string) => normName(s).split(" ").pop() ?? "";
 export async function getSummary(id: string, force = false): Promise<SummaryParsed> {
   return cached<SummaryParsed>(
     `summary:${id}`,
-    (v) => (v.box.game.status === "in" ? 25 : v.box.game.status === "pre" ? 1200 : 86400),
+    (v) => (v.box.game.status === "in" ? 20 : v.box.game.status === "pre" ? 1200 : 86400),
     () => fetchSummary(id),
     { force },
   );
@@ -99,7 +109,7 @@ export async function getGames(date: string, force = false): Promise<GamesPayloa
     `games:${date}`,
     (v) =>
       v.games.some((g) => g.status === "in")
-        ? 25
+        ? 20
         : v.games.some((g) => g.status === "pre")
           ? 120
           : date >= todayET(-1)
@@ -219,13 +229,18 @@ const MARKET_LABEL: Record<StatKey, string> = {
   pts: "Puntos",
   reb: "Rebotes",
   ast: "Asistencias",
+  tpm: "3PM",
+  pra: "PRA",
 };
 const MARKET_STAT: Record<PropLine["market"], StatKey> = {
   points: "pts",
   rebounds: "reb",
   assists: "ast",
+  threes: "tpm",
+  pra: "pra",
 };
-const MIN_AVG: Record<StatKey, number> = { pts: 10, reb: 4, ast: 3 };
+const MARKET_ORDER: PropLine["market"][] = ["points", "rebounds", "assists", "threes", "pra"];
+const MIN_AVG: Record<StatKey, number> = { pts: 10, reb: 4, ast: 3, tpm: 1, pra: 15 };
 const fmtOdds = (o: number | null) => (o ? o.toFixed(2) : "—");
 const rankTxt = (r: number) => `${r}º de 30`;
 
@@ -358,7 +373,7 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
     for (const l of g.leaders) {
       if (seen.has(l.athleteId)) continue;
       seen.add(l.athleteId);
-      for (const stat of ["pts", "reb", "ast"] as StatKey[]) {
+      for (const stat of ["pts", "reb", "ast", "tpm", "pra"] as StatKey[]) {
         cands.push({
           playerId: l.athleteId, name: l.name, teamId: l.teamId, stat,
           line: NaN, over: null, under: null, book: "Línea de referencia",
@@ -373,7 +388,7 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
     if (played.length < 8) return null;
     let line = c.line;
     if (Number.isNaN(line)) {
-      const avg = mean(played.map((x) => x[c.stat] as number));
+      const avg = mean(played.map((x) => statValue(x, c.stat) ?? 0));
       if (avg < MIN_AVG[c.stat]) return null;
       line = Math.floor(avg) + 0.5;
     }
@@ -392,7 +407,8 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
       {
         id: `${g.id}:${c.playerId}:${c.stat}`, kind: "prop", market: `${label} del jugador`,
         pick: `${c.name} ${isOver ? "Más de" : "Menos de"} ${line} ${label.toLowerCase()}`,
-        line, book: c.book, ...common, player: c.name, playerId: c.playerId, explanation: "",
+        line, book: c.book, ...common, player: c.name, playerId: c.playerId,
+        teamSide: isHome ? "home" : "away", stat: c.stat, explanation: "",
       },
       p,
       price,
@@ -437,6 +453,147 @@ export async function getBets(date: string, force = false): Promise<BetsPayload>
         propsMode: propsEnabled() ? "real" : "referencia",
         gamesConsidered: pre.length,
         items,
+      };
+    },
+    { force },
+  );
+}
+
+/** Apuestas y props de un único partido (nunca mezcla otros juegos). */
+export async function getGameBets(gameId: string, date?: string, force = false): Promise<Opportunity[]> {
+  const d = date ?? dateFromIso(await gameStartDate(gameId));
+  return cached<Opportunity[]>(
+    `gbets:${gameId}`,
+    (v) => (v.length ? 600 : 300),
+    async () => {
+      const { games } = await getGames(d);
+      const g = games.find((x) => x.id === gameId);
+      if (!g || g.status !== "pre") return [];
+      const league = await getLeague();
+      try {
+        const items = await gameBets(g, league);
+        return items.sort((a, b) => b.probability - a.probability);
+      } catch (e) {
+        console.error("[bets] error en", g.id, e);
+        return [];
+      }
+    },
+    { force },
+  );
+}
+
+async function gameStartDate(gameId: string): Promise<string> {
+  try {
+    return (await getSummary(gameId)).box.game.startTime;
+  } catch {
+    return new Date().toISOString();
+  }
+}
+
+function dateFromIso(iso: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/New_York",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(iso));
+  const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${g("year")}${g("month")}${g("day")}`;
+}
+
+function logAverages(log: LogGame[]) {
+  const played = log.filter((g) => (g.min ?? 0) > 0);
+  const avg = (games: LogGame[]) => {
+    const m = (k: "pts" | "reb" | "ast" | "tpm" | "tov" | "min") => {
+      const vals = games.map((g) => g[k]).filter((x): x is number => typeof x === "number");
+      return vals.length ? round(mean(vals), 1) : null;
+    };
+    return { pts: m("pts"), reb: m("reb"), ast: m("ast"), tpm: m("tpm"), tov: m("tov"), min: m("min") };
+  };
+  return { season: avg(played), l10: avg(played.slice(0, 10)), l5: avg(played.slice(0, 5)) };
+}
+
+/** Añade estado de lesión y promedios actualizados a los jugadores (especialmente antes del partido). */
+async function enrichPlayers(box: BoxScore, injuries: InjuryReport[]): Promise<void> {
+  const injMap = new Map(injuries.map((i) => [`${i.teamId}:${i.playerId}`, i]));
+  for (const bt of box.teams) {
+    for (const p of bt.players) {
+      const inj = injMap.get(`${bt.team.id}:${p.id}`);
+      if (inj) {
+        p.availability = inj.status;
+        p.injuryDetail = inj.detail || p.injuryDetail;
+      }
+    }
+  }
+  if (box.game.status !== "pre") return;
+  // Antes del partido el box score suele venir vacío: se completa con roster + promedios.
+  for (const bt of box.teams) {
+    if (bt.players.length) continue;
+    let roster: import("./espn").RosterPlayer[] = [];
+    try {
+      roster = await cached(`roster:${bt.team.id}`, 86400, () => fetchRoster(bt.team.id));
+    } catch {
+      continue;
+    }
+    const computed = await pool(roster.slice(0, 16), 8, async (r) => {
+      try {
+        const log = await getPlayerLog(r.id);
+        return { id: r.id, ...logAverages(log) };
+      } catch {
+        return { id: r.id, season: {}, l10: {}, l5: {} };
+      }
+    });
+    const byId = new Map(
+      computed
+        .filter((r): r is PromiseFulfilledResult<{ id: string; season: any; l10: any; l5: any }> => r.status === "fulfilled")
+        .map((r) => [r.value.id, r.value]),
+    );
+    bt.players = roster.map((r): PlayerLine => {
+      const inj = injMap.get(`${bt.team.id}:${r.id}`);
+      const c = byId.get(r.id);
+      const status = inj?.status ?? parseAvailability(r.injuryStatus) ?? "active";
+      const out = status === "out" || status === "doubtful";
+      return {
+        id: r.id,
+        name: r.name,
+        pos: r.pos,
+        jersey: r.jersey,
+        headshot: r.headshot,
+        starter: false,
+        dnp: out,
+        reason: inj?.detail ?? "",
+        availability: status,
+        injuryDetail: inj?.detail,
+        seasonAvg: c?.season,
+        l10Avg: c?.l10,
+        l5Avg: c?.l5,
+        min: null, pts: null, reb: null, ast: null, stl: null, blk: null, tov: null,
+        fgm: null, fga: null, fgPct: null, tpm: null, tpa: null, tpPct: null,
+        ftm: null, fta: null, ftPct: null, oreb: null, dreb: null, pf: null, pm: null,
+      };
+    }).sort((a, b) => Number(a.dnp) - Number(b.dnp) || (b.seasonAvg?.pts ?? 0) - (a.seasonAvg?.pts ?? 0));
+  }
+}
+
+/** Detalle completo de un partido: marcador, jugadores por equipo, lesiones y apuestas de ese juego. */
+export async function getGameDetail(id: string, force = false): Promise<GameDetail> {
+  return cached<GameDetail>(
+    `detail:${id}`,
+    (v) => (v.game.status === "in" ? 20 : v.game.status === "pre" ? 120 : 3600),
+    async () => {
+      const summary = await getSummary(id, force);
+      const box: BoxScore = { ...summary.box, odds: summary.box.odds ?? summary.odds };
+      const injuries: InjuryReport[] = box.injuries ?? [];
+      await enrichPlayers(box, injuries);
+      const date = dateFromIso(box.game.startTime);
+      const bets = box.game.status === "pre" ? await getGameBets(id, date) : [];
+      return {
+        ...box,
+        injuries,
+        updatedAt: new Date().toISOString(),
+        bets,
+        propsMode: propsEnabled() ? "real" : "referencia",
+        oddsSource: oddsEnabled() ? "the-odds-api" : "espn",
       };
     },
     { force },
