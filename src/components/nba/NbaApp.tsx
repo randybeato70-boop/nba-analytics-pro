@@ -16,8 +16,27 @@ import {
   sign,
   StatusBadge,
   TeamLogo,
+  timeAgo,
   toInput,
 } from "./ui";
+import {
+  IconMenu,
+  IconX,
+  IconRefresh,
+  IconCalendar,
+  IconCalendarNext,
+  IconTarget,
+  IconBarChart,
+  IconFlame,
+  IconLive,
+  IconSettings,
+  IconChevronLeft,
+  IconChevronRight,
+  IconArrowLeft,
+  IconAlert,
+  IconInfo,
+  IconClock,
+} from "./icons";
 
 interface GamesPayload {
   date: string;
@@ -133,36 +152,40 @@ function SideDrawer({
   setSection: (s: Section) => void;
   liveCount: number;
 }) {
-  const items: { id: Section; icon: string; label: string; hint?: string }[] = [
-    { id: "today", icon: "📅", label: "Juegos de Hoy", hint: "Partidos del día actual" },
-    { id: "tomorrow", icon: "⏭️", label: "Juegos de Mañana", hint: "Partidos del día siguiente" },
-    { id: "bets", icon: "🎯", label: "Apuestas y Props", hint: "Agrupadas por partido" },
-    { id: "standings", icon: "📊", label: "Tabla de Posiciones", hint: "Este y Oeste" },
-    { id: "leaders", icon: "🔥", label: "Líderes / Tendencias", hint: "Alta prob. +90%" },
-    { id: "live", icon: "🔴", label: "En Vivo", hint: liveCount > 0 ? `${liveCount} en juego` : "Gamecast rápido" },
+  const items: { id: Section; icon: React.ReactNode; label: string; hint?: string }[] = [
+    { id: "today", icon: <IconCalendar size={18} />, label: "Juegos de Hoy", hint: "Partidos del día actual" },
+    { id: "tomorrow", icon: <IconCalendarNext size={18} />, label: "Juegos de Mañana", hint: "Partidos del día siguiente" },
+    { id: "bets", icon: <IconTarget size={18} />, label: "Apuestas y Props", hint: "Agrupadas por partido" },
+    { id: "standings", icon: <IconBarChart size={18} />, label: "Tabla de Posiciones", hint: "Este y Oeste" },
+    { id: "leaders", icon: <IconFlame size={18} />, label: "Líderes / Tendencias", hint: "Filtro de alta prob. +90%" },
+    { id: "live", icon: <IconLive size={18} />, label: "En Vivo", hint: liveCount > 0 ? `${liveCount} en juego` : "Gamecast rápido" },
   ];
   return (
     <>
       <div
-        className={`fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px] transition-opacity duration-200 ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        className={`fixed inset-0 z-40 bg-slate-950/60 backdrop-blur-[2px] transition-opacity duration-200 ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}
         onClick={onClose}
         aria-hidden="true"
       />
       <aside
-        className={`fixed left-0 top-0 z-50 flex h-full w-[290px] max-w-[86vw] flex-col border-r border-slate-800 bg-slate-950/98 shadow-2xl transition-transform duration-250 ${open ? "translate-x-0" : "-translate-x-full"}`}
+        className={`fixed left-0 top-0 z-50 flex h-full w-[292px] max-w-[86vw] flex-col border-r border-slate-800/80 bg-slate-950/98 shadow-2xl transition-transform duration-200 ${open ? "translate-x-0" : "-translate-x-full"}`}
         aria-label="Navegación"
       >
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <div className="flex items-center gap-2">
-            <span className="text-2xl">🏀</span>
+        <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-500/12 text-orange-400 ring-1 ring-orange-500/20">
+              <IconTarget size={18} />
+            </div>
             <div>
-              <div className="text-sm font-extrabold tracking-tight text-slate-100">NBA Analytics Pro</div>
-              <div className="text-[10px] text-slate-500">Navegación</div>
+              <div className="text-sm font-semibold tracking-tight text-slate-100">NBA Analytics Pro</div>
+              <div className="text-[11px] text-slate-500">Navegación</div>
             </div>
           </div>
-          <button type="button" onClick={onClose} className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-sm text-slate-300 hover:bg-slate-800" aria-label="Cerrar menú">✕</button>
+          <button type="button" onClick={onClose} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800" aria-label="Cerrar menú">
+            <IconX size={16} />
+          </button>
         </div>
-        <nav className="flex-1 overflow-y-auto p-2">
+        <nav className="flex-1 overflow-y-auto p-3">
           {items.map((it) => {
             const active = section === it.id;
             return (
@@ -170,22 +193,22 @@ function SideDrawer({
                 key={it.id}
                 type="button"
                 onClick={() => { setSection(it.id); onClose(); }}
-                className={`mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${active ? "bg-orange-500/15 text-orange-300 ring-1 ring-orange-500/30" : "text-slate-200 hover:bg-slate-900"}`}
+                className={`mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${active ? "bg-orange-500/10 text-orange-200 ring-1 ring-orange-500/25" : "text-slate-200 hover:bg-slate-900/80"}`}
               >
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-base">{it.icon}</span>
+                <span className={`flex h-9 w-9 items-center justify-center rounded-lg ${active ? "bg-orange-500/15 text-orange-300" : "bg-slate-900 text-slate-400"}`}>{it.icon}</span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-semibold">{it.label}</span>
+                  <span className="block text-[14px] font-medium">{it.label}</span>
                   {it.hint && <span className="block truncate text-[11px] text-slate-500">{it.hint}</span>}
                 </span>
                 {it.id === "live" && liveCount > 0 && (
-                  <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-300">{liveCount}</span>
+                  <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-red-300 ring-1 ring-red-500/20">{liveCount}</span>
                 )}
               </button>
             );
           })}
         </nav>
-        <div className="border-t border-slate-800 px-4 py-3 text-[11px] text-slate-500">
-          Datos: ESPN + Odds API · uso informativo.
+        <div className="border-t border-slate-800/80 px-4 py-3 text-[11px] leading-relaxed text-slate-500">
+          Datos: ESPN y Odds API. Uso informativo.
         </div>
       </aside>
     </>
@@ -315,7 +338,7 @@ export default function NbaApp() {
   const [betsError, setBetsError] = useState<string | null>(null);
   const [betsDate, setBetsDate] = useState<string>(() => etToday());
   const [betCat, setBetCat] = useState<"pts" | "ast" | "reb" | "tpm" | "pra" | "game">("pts");
-  const [onlyHighProb, setOnlyHighProb] = useState(true);
+  const [onlyHighProb, setOnlyHighProb] = useState(false);
   const [onlyValue, setOnlyValue] = useState(false);
 
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -547,17 +570,17 @@ export default function NbaApp() {
           </div>
           {section === "today" && (
             <div className="flex items-center gap-2">
-              <button type="button" aria-label="Día anterior" onClick={() => { const d = shiftDate(todayDate, -1); setTodayDate(d); setBetsDate(d); }} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">←</button>
+              <button type="button" aria-label="Día anterior" onClick={() => { const d = shiftDate(todayDate, -1); setTodayDate(d); setBetsDate(d); }} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800"><IconChevronLeft size={16} /></button>
               <input
                 type="date"
                 aria-label="Fecha"
                 value={toInput(todayDate)}
                 onChange={(e) => { if (e.target.value) { const d = fromInput(e.target.value); setTodayDate(d); setBetsDate(d); } }}
-                className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100"
+                className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-2.5 py-2 text-sm text-slate-100"
               />
-              <button type="button" aria-label="Día siguiente" onClick={() => { const d = shiftDate(todayDate, 1); setTodayDate(d); setBetsDate(d); }} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">→</button>
+              <button type="button" aria-label="Día siguiente" onClick={() => { const d = shiftDate(todayDate, 1); setTodayDate(d); setBetsDate(d); }} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800"><IconChevronRight size={16} /></button>
               {todayDate !== (status?.today ?? etToday()) && (
-                <button type="button" onClick={() => { const d = status?.today ?? etToday(); setTodayDate(d); setBetsDate(d); }} className="rounded-xl bg-orange-500 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-orange-400">Hoy</button>
+                <button type="button" onClick={() => { const d = status?.today ?? etToday(); setTodayDate(d); setBetsDate(d); }} className="rounded-xl bg-orange-500 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-orange-400">Hoy</button>
               )}
             </div>
           )}
@@ -659,8 +682,7 @@ export default function NbaApp() {
 
   const renderBetsSection = (leadersMode: boolean) => {
     const source = (bets ?? []).filter((o) => {
-      if (leadersMode && o.probability < 90) return false;
-      if (!leadersMode && onlyHighProb && o.probability < 90) return false;
+      if (onlyHighProb && o.probability < 90) return false;
       if (onlyValue && !o.value) return false;
       if (betCat === "game") return o.kind !== "prop";
       return o.kind === "prop" && o.stat === betCat;
@@ -724,8 +746,8 @@ export default function NbaApp() {
           </div>
           <div className="flex flex-wrap items-center gap-3">
             <label className="flex items-center gap-2 text-xs text-slate-300">
-              <input type="checkbox" checked={onlyHighProb || leadersMode} disabled={leadersMode} onChange={(e) => setOnlyHighProb(e.target.checked)} className="accent-emerald-500" />
-              Alta prob. +90% {leadersMode && <span className="text-slate-500">(fijo en tendencias)</span>}
+              <input type="checkbox" checked={onlyHighProb} onChange={(e) => setOnlyHighProb(e.target.checked)} className="accent-emerald-500" />
+              Alta prob. +90%
             </label>
             <label className="flex items-center gap-2 text-xs text-slate-300">
               <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
@@ -738,10 +760,36 @@ export default function NbaApp() {
         {betsLoading && !bets ? (
           <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando apuestas…</div>
         ) : betsError ? (
-          <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {betsError}</div>
+          <div className="rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-200">
+            <div className="flex items-start gap-2"><IconAlert size={16} className="mt-0.5 shrink-0 text-red-300" /><div><div className="font-medium">No se pudieron cargar las apuestas</div><div className="mt-1 text-red-200/80">{betsError}</div></div></div>
+          </div>
         ) : matchups.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
-            No hay recomendaciones para este filtro/fecha.
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-sm text-slate-300">
+            <div className="flex items-start gap-2">
+              <IconInfo size={16} className="mt-0.5 shrink-0 text-slate-400" />
+              <div>
+                <div className="font-medium text-slate-200">No hay líneas para mostrar</div>
+                <div className="mt-1 text-slate-400">
+                  {(() => {
+                    const total = (bets ?? []).length;
+                    const selectedDateGames = (games ?? []);
+                    const reasons: string[] = [];
+                    if (betsError) reasons.push(`Error de API: ${betsError}`);
+                    if (total === 0) {
+                      if (selectedDateGames.length === 0) reasons.push("No hay juegos cargados para la fecha seleccionada.");
+                      reasons.push("No se generaron recomendaciones para esta fecha (puede no haber partidos por jugar, faltar cuotas de la API/ESPN, o no haber datos de jugadores suficientes).");
+                      if (!status?.oddsKeyConfigured) reasons.push("ODDS_API_KEY no está configurada: se usa respaldo ESPN y modo de referencia para props.");
+                    } else {
+                      reasons.push(`Hay ${total} líneas disponibles, pero los filtros actuales las ocultan.`);
+                      if (onlyHighProb) reasons.push("El filtro “Alta prob. +90%” está activo.");
+                      if (onlyValue) reasons.push("El filtro “Solo valor (EV+)” está activo.");
+                      reasons.push(`Categoría seleccionada: ${betCat.toUpperCase()}.`);
+                    }
+                    return reasons.join(" ");
+                  })()}
+                </div>
+              </div>
+            </div>
           </div>
         ) : (
           <div className="space-y-4">
@@ -813,25 +861,25 @@ export default function NbaApp() {
         liveCount={liveGames.length}
       />
 
-      <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur-lg">
+      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/92 backdrop-blur-xl">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:px-4">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-lg text-slate-100 hover:bg-slate-800"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900/80 text-slate-100 hover:bg-slate-800"
             aria-label="Abrir menú"
             aria-expanded={drawerOpen}
           >
-            ☰
+            <IconMenu size={19} />
           </button>
 
           <div className="min-w-0 flex-1 text-center">
             <button type="button" onClick={() => goGames("today")} className="inline-flex max-w-full items-center justify-center gap-2">
-              <span className="truncate text-[15px] font-extrabold tracking-tight sm:text-lg">
-                NBA <span className="text-orange-500">Analytics</span> Pro
+              <span className="truncate text-[15px] font-semibold tracking-tight text-slate-100 sm:text-lg">
+                NBA <span className="text-orange-400">Analytics</span> Pro
               </span>
             </button>
-            <div className="truncate text-[10px] font-medium text-slate-500 sm:text-[11px]">{activeSectionLabel}</div>
+            <div className="truncate text-[10px] font-medium tracking-wide text-slate-500 sm:text-[11px]">{activeSectionLabel}</div>
           </div>
 
           <button
@@ -839,26 +887,24 @@ export default function NbaApp() {
             onClick={onManualRefresh}
             disabled={refreshing}
             aria-label="Actualizar"
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-base text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800 disabled:opacity-50"
             title="Actualizar"
           >
-            <span className={refreshing ? "animate-spin inline-block" : ""}>↻</span>
+            <IconRefresh size={17} className={refreshing ? "animate-spin" : ""} />
           </button>
         </div>
 
-        <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 pb-2 text-[11px] text-slate-500 sm:px-4">
-          {isLive ? (
-            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400/90">
-              <span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              En vivo · {lastUpdate ? clockTime(lastUpdate) : "…"}
-            </span>
-          ) : (
-            <span>Última actualización {lastUpdate ? clockTime(lastUpdate) : "…"}</span>
-          )}
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 pb-2.5 text-[11px] text-slate-500 sm:px-4">
+          <span className="inline-flex items-center gap-1.5">
+            {isLive ? <span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" /> : <IconClock size={12} className="text-slate-500" />}
+            <span className="tabular-nums">{isLive ? `En vivo · actualizado ${timeAgo(lastUpdate)}` : `Actualizado ${timeAgo(lastUpdate)}`}</span>
+          </span>
           <span className="ml-auto hidden truncate sm:inline">
             Cuotas: <b className={status?.oddsKeyConfigured ? "text-emerald-400" : "text-amber-400"}>{status?.oddsSource ?? "…"}</b>
           </span>
-          <button type="button" onClick={goSettings} className="ml-auto text-slate-400 hover:text-orange-400 sm:ml-0">⚙️</button>
+          <button type="button" onClick={goSettings} className="ml-auto inline-flex items-center gap-1 text-slate-400 hover:text-orange-400 sm:ml-0" aria-label="Ajustes">
+            <IconSettings size={14} />
+          </button>
         </div>
       </header>
 
@@ -913,9 +959,9 @@ export default function NbaApp() {
 
         {route.kind === "settings" && (
           <div key="settings" className="view-enter space-y-4">
-            <div className="flex items-center justify-between">
-              <h1 className="text-xl font-extrabold">⚙️ Cuotas y casas de apuestas</h1>
-              <button type="button" onClick={() => goGames("today")} className="text-sm text-slate-400 hover:text-orange-400">← Partidos</button>
+            <div className="flex items-center justify-between gap-3">
+              <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-100"><IconSettings size={20} className="text-orange-400" /> Cuotas y casas de apuestas</h1>
+              <button type="button" onClick={() => goGames("today")} className="inline-flex items-center gap-1.5 text-sm text-slate-400 hover:text-orange-400"><IconArrowLeft size={15} /> Partidos</button>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-sm text-slate-300 space-y-2">
               <div><b>Fuente principal:</b> {status?.oddsSource ?? "…"}</div>
@@ -932,26 +978,31 @@ export default function NbaApp() {
           </div>
         )}
 
-        <footer className="mt-8 text-xs text-slate-500">
-          ⚠️ <strong className="text-slate-400">Aviso:</strong> las probabilidades son estimaciones estadísticas con fines informativos. Ningún modelo garantiza resultados.
-          Apuesta solo si eres mayor de edad, con responsabilidad y nunca más de lo que puedas permitirte perder.
+        <footer className="mt-10 rounded-xl border border-slate-800/80 bg-slate-900/40 px-4 py-3 text-[11px] leading-relaxed text-slate-500">
+          <div className="flex items-start gap-2">
+            <span className="mt-0.5 text-slate-400"><IconInfo size={14} /></span>
+            <p>
+              <strong className="font-semibold text-slate-300">Aviso:</strong> las probabilidades son estimaciones estadísticas con fines informativos. Ningún modelo garantiza resultados.
+              Apuesta solo si eres mayor de edad, con responsabilidad y nunca más de lo que puedas permitirte perder.
+            </p>
+          </div>
         </footer>
       </main>
 
       {/* Mobile bottom quick nav */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-800 bg-slate-950/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur lg:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-800/80 bg-slate-950/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur lg:hidden">
         <div className="mx-auto grid max-w-lg grid-cols-4 gap-1">
           {([
-            ["today", "Hoy", "📅"],
-            ["tomorrow", "Mañana", "⏭️"],
-            ["bets", "Props", "🎯"],
-            ["live", "En vivo", "🔴"],
-          ] as [Section, string, string][]).map(([id, label, icon]) => {
+            ["today", "Hoy", <IconCalendar size={18} />],
+            ["tomorrow", "Mañana", <IconCalendarNext size={18} />],
+            ["bets", "Props", <IconTarget size={18} />],
+            ["live", "En vivo", <IconLive size={18} />],
+          ] as [Section, string, React.ReactNode][]).map(([id, label, icon]) => {
             const active = route.kind === "games" && section === id;
             return (
-              <button key={id} type="button" onClick={() => selectSection(id)} className={`rounded-xl px-2 py-2 text-center ${active ? "bg-orange-500/15 text-orange-300" : "text-slate-400 hover:bg-slate-900"}`}>
-                <div className="text-base leading-none">{icon}</div>
-                <div className="mt-1 text-[10px] font-semibold">{label}</div>
+              <button key={id} type="button" onClick={() => selectSection(id)} className={`rounded-xl px-2 py-2 text-center transition ${active ? "bg-orange-500/10 text-orange-300" : "text-slate-400 hover:bg-slate-900"}`}>
+                <div className="mx-auto flex h-5 w-5 items-center justify-center">{icon}</div>
+                <div className="mt-1 text-[10px] font-medium">{label}</div>
               </button>
             );
           })}

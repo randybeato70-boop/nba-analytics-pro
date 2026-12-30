@@ -11,6 +11,7 @@ import type {
 } from "@/lib/nba/types";
 import { BetCard, FlashNum, TeamLogo, num, pct, sign, StatusBadge, localTime } from "./ui";
 import { Gamecast } from "./Gamecast";
+import { IconArrowLeft, IconExternalLink, IconAlert, IconInfo } from "./icons";
 
 export type GameTab = "away" | "home" | "bets" | "live";
 
@@ -459,8 +460,18 @@ function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) =>
       </div>
 
       {d.bets.length === 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-center text-sm text-slate-400">
-          No hay recomendaciones activas para este partido (disponibles antes del inicio).
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 text-sm text-slate-300">
+          <div className="flex items-start gap-2">
+            <IconInfo size={16} className="mt-0.5 shrink-0 text-slate-400" />
+            <div>
+              <div className="font-medium text-slate-200">Sin recomendaciones para este partido</div>
+              <div className="mt-1 text-slate-400">
+                {d.game.status !== "pre"
+                  ? "Las recomendaciones automáticas se generan antes del inicio del partido. Durante o después del juego se ocultan para no mezclar picks previos con resultados en vivo."
+                  : "No se generaron líneas para este partido. Puede deberse a falta de cuotas disponibles (ESPN/Odds API), datos insuficientes de jugadores o que el mercado aún no esté publicado."}
+              </div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -565,20 +576,20 @@ export function GameDetailView({
       ? <span className="font-medium text-slate-400">Final</span>
       : <span className="font-medium text-slate-400">{localTime(d.game.startTime)} (hora local)</span>;
   const tabs: [GameTab, string][] = [
-    ["away", `Visitante · ${away?.team.abbr ?? ""}`],
-    ["home", `Local · ${home?.team.abbr ?? ""}`],
-    ["bets", `Apuestas y Props${d.bets.length ? ` · ${d.bets.length}` : ""}`],
-    ...(d.game.status === "in" ? ([["live", "En vivo · Gamecast"]] as [GameTab, string][]) : []),
+    ["away", `Box score · ${away?.team.abbr ?? "Visitante"}`],
+    ["home", `Box score · ${home?.team.abbr ?? "Local"}`],
+    ["bets", `Apuestas${d.bets.length ? ` · ${d.bets.length}` : ""}`],
+    ...(d.game.status === "in" ? ([["live", "En vivo"]] as [GameTab, string][]) : []),
   ];
 
   return (
     <div className="view-enter space-y-4">
-      <button type="button" onClick={onBack} className="text-sm font-medium text-slate-400 hover:text-orange-400">← Partidos</button>
+      <button type="button" onClick={onBack} className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-400 hover:text-orange-400"><IconArrowLeft size={15} /> Partidos</button>
 
       <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
           <StatusBadge g={{ status: d.game.status, statusText: d.game.statusText, startTime: d.game.startTime }} />
-          <span className="min-w-0 truncate">{statusTxt} · {d.game.venue}</span>
+          <span className="min-w-0 truncate text-slate-500">{statusTxt}{d.game.venue ? ` · ${d.game.venue}` : ""}</span>
         </div>
         <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
           {[away, home].map((bt, i) => bt && (
@@ -606,41 +617,64 @@ export function GameDetailView({
         )}
       </div>
 
-      {/* Pestañas organizadas por equipo y apuestas del partido */}
+      {/* Pestañas: Box score / Apuestas / En vivo */}
       <div className="scroll-x no-scrollbar -mx-1 px-1">
-        <div role="tablist" className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 p-1">
-          {tabs.map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => onTab(id)}
-              className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold sm:text-sm ${tab === id ? "bg-orange-500 text-slate-950 shadow-sm" : "text-slate-300 hover:bg-slate-800"}`}
-            >
-              {label}
-            </button>
-          ))}
+        <div role="tablist" className="inline-flex min-w-full gap-1 rounded-xl border border-slate-800/80 bg-slate-900/70 p-1">
+          {[
+            { id: "box" as const, label: "Box score" },
+            { id: "bets" as const, label: `Apuestas${d.bets.length ? ` (${d.bets.length})` : ""}` },
+            ...(d.game.status === "in" ? [{ id: "live" as const, label: "En vivo" }] : []),
+          ].map((tItem) => {
+            const active = tItem.id === "box" ? (tab === "away" || tab === "home") : tab === tItem.id;
+            return (
+              <button
+                key={tItem.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onTab(tItem.id === "box" ? (tab === "home" ? "home" : "away") : tItem.id)}
+                className={`min-w-[108px] flex-1 whitespace-nowrap rounded-lg px-3 py-2.5 text-[13px] font-medium transition ${active ? "bg-orange-500 text-slate-950 shadow-sm" : "text-slate-300 hover:bg-slate-800/80"}`}
+              >
+                {tItem.label}
+              </button>
+            );
+          })}
         </div>
       </div>
 
       {tab === "live" && d.game.status === "in" && (
-        <div className="tab-enter rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4">
+        <div className="tab-enter rounded-2xl border border-slate-800/80 bg-slate-900/60 p-3 sm:p-4">
           <Gamecast gameId={d.game.id} isLive={d.game.status === "in"} />
         </div>
       )}
 
       {(tab === "away" || tab === "home") && (
-        <div className="tab-enter">
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">
-              {tab === "away" ? "Equipo Visitante" : "Equipo Local"} · {tab === "away" ? away?.team.name : home?.team.name}
-            </h2>
+        <div className="tab-enter space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex rounded-lg border border-slate-800/80 bg-slate-950/60 p-1">
+              <button
+                type="button"
+                onClick={() => onTab("away")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${tab === "away" ? "bg-slate-800 text-slate-100" : "text-slate-400 hover:text-slate-200"}`}
+              >
+                Visitante · {away?.team.abbr ?? ""}
+              </button>
+              <button
+                type="button"
+                onClick={() => onTab("home")}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${tab === "home" ? "bg-slate-800 text-slate-100" : "text-slate-400 hover:text-slate-200"}`}
+              >
+                Local · {home?.team.abbr ?? ""}
+              </button>
+            </div>
             <label className="flex items-center gap-2 text-[11px] text-slate-400">
               <input type="checkbox" checked={hideOut} onChange={(e) => onHideOut(e.target.checked)} className="accent-orange-500" />
               Ocultar lesionados / Out / Doubtful
             </label>
           </div>
+          <h2 className="text-sm font-semibold text-slate-200">
+            {tab === "away" ? "Equipo visitante" : "Equipo local"} · <span className="text-slate-400">{tab === "away" ? away?.team.name : home?.team.name}</span>
+          </h2>
           {tab === "away" && away && (
             <PlayerTable bt={away} gameId={d.game.id} pre={d.game.status === "pre"} hideOut={hideOut} flashes={flashes} onPlayer={onPlayer} />
           )}

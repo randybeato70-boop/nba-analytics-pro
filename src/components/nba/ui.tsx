@@ -1,6 +1,7 @@
 "use client";
 
 import type { Game, Opportunity } from "@/lib/nba/types";
+import { IconChevronDown, IconClock } from "./icons";
 
 export const num = (v: number | null | undefined, d = 0) =>
   v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d);
@@ -32,9 +33,10 @@ export const fromInput = (s: string) => s.replace(/-/g, "");
 
 export function prettyDate(s: string): string {
   const d = new Date(Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), 12));
-  return d.toLocaleDateString("es", {
+  const raw = d.toLocaleDateString("es-ES", {
     weekday: "long", day: "numeric", month: "long", timeZone: "UTC",
   });
+  return raw.replace(/^([a-záéíóúñü])/u, (m) => m.toUpperCase());
 }
 
 export const localTime = (iso: string) =>
@@ -45,20 +47,32 @@ export const clockTime = (iso: string) =>
 export function StatusBadge({ g }: { g: Pick<Game, "status" | "statusText" | "startTime"> }) {
   if (g.status === "in") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 py-1 text-[11px] font-bold text-red-400 ring-1 ring-red-500/30">
-        <span className="live-dot h-1.5 w-1.5 rounded-full bg-red-500" />
-        EN VIVO · {g.statusText}
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/12 px-2.5 py-1 text-[11px] font-semibold text-red-300 ring-1 ring-red-500/25">
+        <span className="live-dot h-1.5 w-1.5 rounded-full bg-red-400" />
+        EN VIVO · <span className="tabular-nums">{g.statusText}</span>
       </span>
     );
   }
   if (g.status === "post") {
-    return <span className="rounded-full bg-slate-700/60 px-2.5 py-1 text-[11px] font-semibold text-slate-300">FINAL</span>;
+    return <span className="rounded-full bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 ring-1 ring-slate-700/60">FINAL</span>;
   }
   return (
-    <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-300 ring-1 ring-sky-500/20">
-      POR JUGAR · {localTime(g.startTime)}
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 ring-1 ring-sky-500/20">
+      <IconClock size={12} />
+      <span className="tabular-nums">{localTime(g.startTime)}</span>
     </span>
   );
+}
+
+export function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return "…";
+  const diff = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diff < 5) return "ahora";
+  if (diff < 60) return `hace ${diff} s`;
+  const m = Math.floor(diff / 60);
+  if (m < 60) return `hace ${m} min`;
+  const h = Math.floor(m / 60);
+  return `hace ${h} h`;
 }
 
 export function FlashNum({
@@ -149,7 +163,7 @@ export function BetCard({
           className="ring shrink-0"
           style={{ ["--p" as string]: o.probability, ["--c" as string]: ringColor(o.probability) }}
         >
-          <span>{num(o.probability, 0)}%</span>
+          <span className="tabular-nums">{num(o.probability, 0)}%</span>
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -176,8 +190,8 @@ export function BetCard({
       </div>
       <details className="mt-3 group">
         <summary className="flex items-center justify-between text-xs font-semibold text-orange-400">
-          <span>¿Por qué? · Probabilidad {num(o.probability, 1)}%</span>
-          <span className="transition-transform group-open:rotate-180">▾</span>
+          <span>¿Por qué? · Probabilidad <span className="tabular-nums">{num(o.probability, 1)}%</span></span>
+          <span className="text-slate-500 transition-transform group-open:rotate-180"><IconChevronDown size={14} /></span>
         </summary>
         <div className="details-body mt-2">
           <p className="text-xs leading-relaxed text-slate-400">{o.explanation}</p>

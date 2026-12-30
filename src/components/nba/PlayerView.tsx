@@ -39,24 +39,30 @@ export interface PlayerPayload {
   chart: { date: string; opp: string; home: boolean; pts: number | null; reb: number | null; ast: number | null }[];
 }
 
+function TrendIcon({ label }: { label: PlayerPayload["trend"]["label"] }) {
+  if (label === "caliente") return <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>;
+  if (label === "frio") return <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/></svg>;
+  return <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>;
+}
+
 function trendBadge(t: PlayerPayload["trend"]) {
   if (t.label === "caliente") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-sm font-bold text-emerald-400">
-        🔥 Racha positiva <span className="font-medium">({sign(t.pct)}% vs temporada)</span>
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-3 py-1 text-sm font-semibold text-emerald-400 ring-1 ring-emerald-500/20">
+        <TrendIcon label={t.label} /> Racha positiva <span className="font-medium tabular-nums">({sign(t.pct)}% vs temporada)</span>
       </span>
     );
   }
   if (t.label === "frio") {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-3 py-1 text-sm font-bold text-red-400">
-        🧊 Racha negativa <span className="font-medium">({sign(t.pct)}% vs temporada)</span>
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/12 px-3 py-1 text-sm font-semibold text-red-400 ring-1 ring-red-500/20">
+        <TrendIcon label={t.label} /> Racha negativa <span className="font-medium tabular-nums">({sign(t.pct)}% vs temporada)</span>
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-600/30 px-3 py-1 text-sm font-bold text-slate-300">
-      ➖ Estable <span className="font-medium">({sign(t.pct)}%)</span>
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-700/30 px-3 py-1 text-sm font-semibold text-slate-300 ring-1 ring-slate-700/50">
+      <TrendIcon label={t.label} /> Estable <span className="font-medium tabular-nums">({sign(t.pct)}%)</span>
     </span>
   );
 }
