@@ -419,6 +419,7 @@ export default function NbaApp() {
   const [onlyHighProb, setOnlyHighProb] = useState(false);
   const [onlyHighProbPicks, setOnlyHighProbPicks] = useState(false);
   const [onlyValue, setOnlyValue] = useState(false);
+  const [onlyRealOdds, setOnlyRealOdds] = useState(false);
 
   // Fase 5: historial de picks pre-partido y resultados reales
   const [pickHistory, setPickHistory] = useState<PickHistoryPayload | null>(null);
@@ -838,12 +839,15 @@ export default function NbaApp() {
   );
 
   const renderBetsSection = (leadersMode: boolean) => {
-    // Fase 3: ocultar mercados sin cuota real; las referencias no cuentan como apuestas.
+    // Fase 3: toggle "Solo cuota real" (OFF por defecto = todas las líneas visibles).
+    // Cuando el toggle está activado, solo mostramos las que tienen cuota real verificada.
     const realOdds = (o: Opportunity) => o.hasRealOdds && o.odds !== null && o.odds > 1;
-    const allReal = (bets ?? []).filter(realOdds);
-    const source = allReal.filter((o) => {
+    // Por defecto mostramos todas las líneas traídas del API.
+    // Las que no tienen cuota real se muestran etiquetadas como "Proyección / Sin cuota API".
+    const source = (bets ?? []).filter((o) => {
       if (onlyHighProb && o.probability < 90) return false;
       if (onlyValue && !o.value) return false;
+      if (onlyRealOdds && !realOdds(o)) return false;
       if (betCat === "game") return o.kind !== "prop";
       return o.kind === "prop" && o.stat === betCat;
     });
@@ -880,7 +884,7 @@ export default function NbaApp() {
           <div className="min-w-0">
             <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">{leadersMode ? "Líderes / Tendencias" : "Apuestas y Props"}</h2>
             <p className="text-xs text-slate-500">
-              {leadersMode ? "Jugadores/mercados con alta probabilidad (+90%) y tendencias destacadas." : "Secciones plegables por partido · solo líneas con cuota real."}
+              {leadersMode ? "Jugadores/mercados con alta probabilidad (+90%) y tendencias destacadas." : "Apuestas y Props · todas las líneas visibles; activar «Solo cuota real» para filtrar solo las verificables."}
             </p>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -914,10 +918,14 @@ export default function NbaApp() {
               <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-orange-500" />
               Solo valor (EV+)
             </label>
-            {(onlyHighProb || onlyValue) && (
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={onlyRealOdds} onChange={(e) => setOnlyRealOdds(e.target.checked)} className="accent-orange-500" />
+              Solo cuota real
+            </label>
+            {(onlyHighProb || onlyValue || onlyRealOdds) && (
               <button type="button" onClick={resetFilters} className="text-[11px] font-semibold text-orange-400 hover:underline">Quitar filtros</button>
             )}
-            <span className="ml-auto text-[11px] text-slate-500">{source.length} líneas con cuota real</span>
+            <span className="ml-auto text-[11px] text-slate-500">{source.length} líneas {onlyRealOdds ? "con cuota real" : "total"}</span>
           </div>
         </div>
 

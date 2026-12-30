@@ -29,8 +29,10 @@ function availabilityBadge(p: PlayerLine) {
     dnp: ["DNP", "bg-slate-700/60 text-slate-300 ring-slate-600"],
   };
   const [label, cls] = map[status];
+  // Muestra solo string seguro; nunca el objeto lesión completo (evita error React #31).
+  const safeInjuryTitle = typeof p.injuryDetail === "string" ? p.injuryDetail : (typeof p.reason === "string" ? p.reason : label);
   return (
-    <span title={p.injuryDetail || p.reason || label} className={`ml-1.5 inline-block rounded px-1 py-0.5 text-[9px] font-bold ring-1 ${cls}`}>
+    <span title={safeInjuryTitle} className={`ml-1.5 inline-block rounded px-1 py-0.5 text-[9px] font-bold ring-1 ${cls}`}>
       {label}
     </span>
   );
