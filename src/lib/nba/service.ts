@@ -13,6 +13,12 @@ import {
 } from "./espn";
 import { pool } from "./http";
 import {
+  consensusOnLine,
+  selectTopPicks,
+  winProbabilities,
+} from "./market";
+import {
+  HOME_ADV,
   blend,
   buildForm,
   makeOpp,
@@ -22,6 +28,7 @@ import {
   probHomeWin,
   probOver,
   propModel,
+  restDays,
   shrink,
   statValue,
   type StatKey,
@@ -101,6 +108,20 @@ async function attachOdds(games: Game[]) {
     } catch {
       g.odds = null;
     }
+  }
+  // Mejor pick con valor real de cada partido (mercados de juego, sin inventar cuotas).
+  try {
+    const league = await getLeague();
+    await pool(games.filter((g) => g.status === "pre"), 6, async (g) => {
+      try {
+        const items = await gameMarketOpportunities(g, league);
+        g.bestPick = selectTopPicks(items, 1)[0] ?? null;
+      } catch {
+        g.bestPick = null;
+      }
+    });
+  } catch (e) {
+    console.error("[games] no se pudo calcular mejor pick", e);
   }
 }
 
@@ -261,10 +282,16 @@ interface PropCandidate {
   line: number;
   over: number | null;
   under: number | null;
+  devigOver: number | null;
+  devigUnder: number | null;
   book: string;
 }
 
-async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
+const restFact = (label: string, days: number | null) =>
+  days === null ? `Descanso de ${label}: sin dato` : `Descanso de ${label}: ${days} ${days === 1 ? "día" : "días"}`;
+
+/** Mercados del partido (ganador, hándicap y total) con cuotas reales y probabilidades sin vig. */
+async function gameMarketOpportunities(g: Game, league: League): Promise<Opportunity[]> {
   const out: Opportunity[] = [];
   const home = league.teams[g.home.id];
   const away = league.teams[g.away.id];
@@ -274,12 +301,21 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
   const o = g.odds;
   const book = o ? o.book : "—";
   const common = { gameId: g.id, matchup, startTime: g.startTime };
-  const expTxt = `Puntos esperados: ${g.home.abbr} ${round(pred.expHome)} – ${g.away.abbr} ${round(pred.expAway)} (ataque propio y defensa rival ponderados L5/L10/temporada, localía +${1.25}).`;
+  const win = winProbabilities(o);
+  const restHome = restDays(home.lastDate, g.startTime);
+  const restAway = restDays(away.lastDate, g.startTime);
+  const teamFacts = [
+    `Últimos 5: ${g.home.abbr} ${home.rec5} · ${g.away.abbr} ${away.rec5}`,
+    `Promedio de temporada: ${g.home.abbr} ${round(home.offB)} anota / ${round(home.defB)} permite · ${g.away.abbr} ${round(away.offB)} anota / ${round(away.defB)} permite`,
+    `Defensa rival: ${g.home.abbr} ${rankTxt(home.defRank)} · ${g.away.abbr} ${rankTxt(away.defRank)}`,
+    `Localía: ${g.home.abbr} en casa (ventaja histórica +${HOME_ADV} pts de margen)`,
+    restFact(g.home.abbr, restHome),
+    restFact(g.away.abbr, restAway),
+  ];
 
-  // Moneyline
+  // Moneyline: % de victoria sin margen de la casa.
   const pHomeModel = probHomeWin(pred.margin);
-  const mlMarket = o ? noVig(o.moneyline.home, o.moneyline.away) : null;
-  const pHome = shrink(pHomeModel, mlMarket);
+  const pHome = shrink(pHomeModel, win ? win.home / 100 : null);
   const homeFav = pHome >= 0.5;
   const side = homeFav ? g.home : g.away;
   const opp = homeFav ? away : home;
@@ -287,62 +323,102 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
   const pSide = homeFav ? pHome : 1 - pHome;
   const mlOpp = makeOpp(
     {
-      id: `${g.id}:ml`, kind: "moneyline", market: "Moneyline", pick: `${side.name} gana`,
-      line: null, book, ...common, explanation: "",
+      id: `${g.id}:ml`, kind: "moneyline", market: "Ganador (Moneyline)", pick: `${side.name} gana`,
+      line: null, book: win?.book ?? book, ...common,
+      marketProbability: win ? (homeFav ? win.home : win.away) : null,
+      facts: teamFacts,
+      explanation: "",
     },
     pSide,
     sideOdds,
   );
-  mlOpp.explanation = `${expTxt} Defensa de ${opp.abbr}: ${rankTxt(opp.defRank)} (permite ${round(opp.defB)}). Racha reciente ${side.abbr}: ${(homeFav ? home : away).rec5} en sus últimos 5. ${valueText(mlOpp.edge, sideOdds, mlOpp.implied)}`;
+  mlOpp.explanation = `Puntos esperados: ${g.home.abbr} ${round(pred.expHome)} – ${g.away.abbr} ${round(pred.expAway)} (ataque propio y defensa rival ponderados L5/L10/temporada, localía +1.25). Defensa de ${opp.abbr}: ${rankTxt(opp.defRank)} (permite ${round(opp.defB)}). ${valueText(mlOpp.edge, sideOdds, mlOpp.implied)}`;
   if (o && (o.moneyline.home || o.moneyline.away)) out.push(mlOpp);
 
-  // Spread
+  // Hándicap (spread): mejor precio y vig eliminado sobre la línea de consenso.
   if (o?.spread) {
     const s = o.spread;
+    const rows = (o.books?.length ? o.books : [{ book: o.book, spread: s }])
+      .filter((b) => b.spread && Math.abs(b.spread.home - s.home) < 0.001)
+      .map((b) => ({
+        book: b.book, line: b.spread!.home,
+        over: b.spread!.homePrice, under: b.spread!.awayPrice,
+      }));
+    const cons = consensusOnLine(rows);
     const pCoverModel = probHomeCover(pred.margin, s.home);
-    const pCoverMkt = noVig(s.homePrice, s.awayPrice);
+    const pCoverMkt = cons?.devig ? cons.devig.over / 100 : noVig(s.homePrice, s.awayPrice);
     const pCover = shrink(pCoverModel, pCoverMkt);
     const homeSide = pCover >= 0.5;
     const line = homeSide ? s.home : -s.home;
     const team = homeSide ? g.home : g.away;
-    const price = homeSide ? s.homePrice : s.awayPrice;
+    const price = homeSide ? cons?.bestOver?.price ?? s.homePrice : cons?.bestUnder?.price ?? s.awayPrice;
+    const priceBook = homeSide ? cons?.bestOver?.book ?? book : cons?.bestUnder?.book ?? book;
     const p = homeSide ? pCover : 1 - pCover;
+    const marketP = cons?.devig ? (homeSide ? cons.devig.over : cons.devig.under) : null;
     const opp2 = makeOpp(
       {
-        id: `${g.id}:spread`, kind: "spread", market: "Spread (hándicap)",
-        pick: `${team.abbr} ${line > 0 ? "+" : ""}${line}`, line, book, ...common, explanation: "",
+        id: `${g.id}:spread`, kind: "spread", market: "Hándicap (Spread)",
+        pick: `${team.abbr} ${line > 0 ? "+" : ""}${line}`, line, book: priceBook, ...common,
+        marketProbability: marketP,
+        facts: teamFacts,
+        explanation: "",
       },
       p,
-      price,
+      price ?? null,
     );
-    opp2.explanation = `Margen esperado del modelo: ${g.home.abbr} ${pred.margin >= 0 ? "+" : ""}${round(pred.margin)} vs línea ${s.home > 0 ? "+" : ""}${s.home}. ${expTxt} ${valueText(opp2.edge, price, opp2.implied)}`;
+    opp2.explanation = `Margen esperado del modelo: ${g.home.abbr} ${pred.margin >= 0 ? "+" : ""}${round(pred.margin)} vs línea ${s.home > 0 ? "+" : ""}${s.home}. ${teamFacts[0]}. ${teamFacts[2]}. ${valueText(opp2.edge, price ?? null, opp2.implied)}`;
     out.push(opp2);
   }
 
-  // Totales
+  // Total de puntos: mejor precio y vig eliminado sobre la línea de consenso.
   if (o?.total) {
     const t = o.total;
+    const rows = (o.books?.length ? o.books : [{ book: o.book, total: t }])
+      .filter((b) => b.total && Math.abs(b.total.line - t.line) < 0.001)
+      .map((b) => ({
+        book: b.book, line: b.total!.line,
+        over: b.total!.over, under: b.total!.under,
+      }));
+    const cons = consensusOnLine(rows);
     const pOverModel = probOver(pred.total, t.line);
-    const pOverMkt = noVig(t.over, t.under);
+    const pOverMkt = cons?.devig ? cons.devig.over / 100 : noVig(t.over, t.under);
     const pOv = shrink(pOverModel, pOverMkt);
     const over = pOv >= 0.5;
-    const price = over ? t.over : t.under;
+    const price = over ? cons?.bestOver?.price ?? t.over : cons?.bestUnder?.price ?? t.under;
+    const priceBook = over ? cons?.bestOver?.book ?? book : cons?.bestUnder?.book ?? book;
     const p = over ? pOv : 1 - pOv;
+    const marketP = cons?.devig ? (over ? cons.devig.over : cons.devig.under) : null;
     const opp3 = makeOpp(
       {
         id: `${g.id}:total`, kind: "total", market: "Total de puntos",
-        pick: `${over ? "Más de" : "Menos de"} ${t.line}`, line: t.line, book, ...common, explanation: "",
+        pick: `${over ? "Más de" : "Menos de"} ${t.line}`, line: t.line, book: priceBook, ...common,
+        marketProbability: marketP,
+        facts: [
+          ...teamFacts,
+          `Ritmo L5: ${g.home.abbr} ${round(home.off5)} PPJ · ${g.away.abbr} ${round(away.off5)} PPJ`,
+        ],
+        explanation: "",
       },
       p,
-      price,
+      price ?? null,
     );
-    opp3.explanation = `Total proyectado ${round(pred.total)} vs línea ${t.line}. Ritmo ofensivo: ${g.home.abbr} ${round(home.off5)} PPJ y ${g.away.abbr} ${round(away.off5)} PPJ en los últimos 5; defensas ${rankTxt(home.defRank)} (${g.home.abbr}) y ${rankTxt(away.defRank)} (${g.away.abbr}). ${valueText(opp3.edge, price, opp3.implied)}`;
+    opp3.explanation = `Total proyectado ${round(pred.total)} vs línea ${t.line}. Ritmo ofensivo: ${g.home.abbr} ${round(home.off5)} PPJ y ${g.away.abbr} ${round(away.off5)} PPJ en los últimos 5; defensas ${rankTxt(home.defRank)} (${g.home.abbr}) y ${rankTxt(away.defRank)} (${g.away.abbr}). ${valueText(opp3.edge, price ?? null, opp3.implied)}`;
     out.push(opp3);
   }
 
-  // Props de jugador
+  return out;
+}
+
+async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
+  const out = await gameMarketOpportunities(g, league);
+  const home = league.teams[g.home.id];
+  const away = league.teams[g.away.id];
+  if (!home || !away) return out;
+  const matchup = `${g.away.abbr} @ ${g.home.abbr}`;
+  const common = { gameId: g.id, matchup, startTime: g.startTime };
   const cands: PropCandidate[] = [];
   const realProps = propsEnabled() && g.odds?.source === "the-odds-api" && g.odds.eventId;
+
   if (realProps) {
     const props = await getPlayerProps(g.odds!.eventId!);
     const rosters = await Promise.all(
@@ -365,7 +441,9 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
       if (!hit) continue;
       cands.push({
         playerId: hit.id, name: p.player, teamId: hit.tid, stat: MARKET_STAT[p.market],
-        line: p.line, over: p.over, under: p.under, book: p.book,
+        line: p.line, over: p.over, under: p.under,
+        devigOver: p.devigOver ?? null, devigUnder: p.devigUnder ?? null,
+        book: p.book,
       });
     }
   } else {
@@ -376,11 +454,19 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
       for (const stat of ["pts", "reb", "ast", "tpm", "pra"] as StatKey[]) {
         cands.push({
           playerId: l.athleteId, name: l.name, teamId: l.teamId, stat,
-          line: NaN, over: null, under: null, book: "Línea de referencia",
+          line: NaN, over: null, under: null, devigOver: null, devigUnder: null,
+          book: "Línea de referencia",
         });
       }
     }
   }
+
+  // Lesiones reportadas por ESPN (solo datos reales del summary).
+  let injuryByPlayer = new Map<string, InjuryReport>();
+  try {
+    const inj = (await getSummary(g.id)).box.injuries ?? [];
+    injuryByPlayer = new Map(inj.map((i) => [i.playerId, i]));
+  } catch { /* sin reporte de lesiones */ }
 
   const propRes = await pool(cands, 6, async (c) => {
     const log = await getPlayerLog(c.playerId);
@@ -395,25 +481,40 @@ async function gameBets(g: Game, league: League): Promise<Opportunity[]> {
     const isHome = c.teamId === g.home.id;
     const oppTeam = isHome ? away : home;
     const factor = oppTeam.defB / league.avgPts;
-    const est = propModel(log, c.stat, line, isHome, factor);
+    const est = propModel(log, c.stat, line, isHome, factor, g.startTime);
     if (!est) return null;
-    const mk = noVig(c.over, c.under);
-    const pOver = shrink(est.pOver, mk);
+    const pOver = shrink(est.pOver, c.devigOver !== null ? c.devigOver / 100 : null);
     const isOver = pOver >= 0.5;
     const price = isOver ? c.over : c.under;
     const p = isOver ? pOver : 1 - pOver;
+    const marketP = isOver ? c.devigOver : c.devigUnder;
     const label = MARKET_LABEL[c.stat];
+    const inj = injuryByPlayer.get(c.playerId);
+    const facts = [
+      `${c.name}: últimos 5 ${round(est.l5)}, últimos 10 ${round(est.l10)}, temporada ${round(est.season)} (${label.toLowerCase()})`,
+      `Proyección ponderada ${round(est.mu)} ± ${round(est.sd)} DE → P(Over ${line}) ${round(est.pOver * 100, 1)}% / P(Under) ${round(est.pUnder * 100, 1)}% (Normal)`,
+      `Acertó el Over en ${Math.round(est.hit10 * est.n10)}/${est.n10} de sus últimos ${est.n10} partidos`,
+      `Minutos: L5 ${round(est.minL5)} vs temporada ${round(est.minSeason)} (ajuste ${est.minAdj >= 1 ? "+" : ""}${round((est.minAdj - 1) * 100)}%)`,
+      `${isHome ? "Juega de local" : "Juega de visitante"} (ajuste ${est.locAdj >= 0 ? "+" : ""}${round(est.locAdj)})`,
+      `Defensa rival ${oppTeam.abbr}: ${rankTxt(oppTeam.defRank)} (permite ${round(oppTeam.defB)} PPJ, factor ${round(factor, 2)})`,
+    ];
+    if (est.restDays !== null) facts.push(`Descanso del jugador: ${est.restDays} ${est.restDays === 1 ? "día" : "días"}`);
+    if (inj) facts.push(`Estado de lesión reportado: ${inj.status}${inj.detail ? ` (${inj.detail})` : ""}`);
+
     const opp4 = makeOpp(
       {
         id: `${g.id}:${c.playerId}:${c.stat}`, kind: "prop", market: `${label} del jugador`,
         pick: `${c.name} ${isOver ? "Más de" : "Menos de"} ${line} ${label.toLowerCase()}`,
         line, book: c.book, ...common, player: c.name, playerId: c.playerId,
-        teamSide: isHome ? "home" : "away", stat: c.stat, explanation: "",
+        teamSide: isHome ? "home" : "away", stat: c.stat,
+        marketProbability: marketP,
+        facts,
+        explanation: "",
       },
       p,
       price,
     );
-    opp4.explanation = `${c.name}: ${round(est.l5)} en los últimos 5, ${round(est.l10)} en 10 y ${round(est.season)} en la temporada (proyección ponderada ${round(est.mu)}; superó ${line} en ${Math.round(est.hit10 * est.n10)}/${est.n10} de sus últimos ${est.n10}). ${isHome ? "Juega de local" : "Juega de visitante"} (ajuste ${est.locAdj >= 0 ? "+" : ""}${round(est.locAdj)}). Defensa de ${oppTeam.abbr}: ${rankTxt(oppTeam.defRank)}. ${valueText(opp4.edge, price, opp4.implied)}`;
+    opp4.explanation = `${facts.join(". ")}. ${valueText(opp4.edge, price, opp4.implied)}`;
     return opp4;
   });
   for (const r of propRes) if (r.status === "fulfilled" && r.value) out.push(r.value);

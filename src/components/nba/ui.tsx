@@ -122,6 +122,12 @@ export const RISK_STYLE: Record<Opportunity["risk"], [string, string]> = {
   alto: ["Riesgo ALTO", "bg-red-500/15 text-red-400 border-red-500/40"],
 };
 
+export const CONFIDENCE_STYLE: Record<Opportunity["confidence"], string> = {
+  alta: "bg-emerald-500/12 text-emerald-300 ring-emerald-500/25",
+  media: "bg-amber-500/12 text-amber-300 ring-amber-500/25",
+  baja: "bg-slate-700/40 text-slate-300 ring-slate-600/50",
+};
+
 export function ringColor(p: number) {
   return p >= 80 ? "#10b981" : p >= 70 ? "#84cc16" : p >= 60 ? "#f59e0b" : "#f97316";
 }
@@ -136,19 +142,6 @@ export function BetCard({
   onPlayer?: (id: string) => void;
 }) {
   const r = RISK_STYLE[o.risk];
-  const oddsChip = o.hasRealOdds ? (
-    <>
-      <span className="rounded-md bg-slate-800 px-2 py-1 text-sm font-bold text-white">Cuota {num(o.odds, 2)}</span>
-      <span className="text-[11px] text-slate-500">implícita {num(o.implied, 1)}%</span>
-    </>
-  ) : (
-    <>
-      <span className="rounded-md bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-300" title="Sin cuota de casa: cuota justa del modelo">
-        Cuota justa {num(o.fairOdds, 2)}
-      </span>
-      <span className="text-[11px] text-slate-500">sin cuota real</span>
-    </>
-  );
   const edge = o.edge === null ? null : (
     <span className={`rounded-md px-2 py-1 text-xs font-bold ${o.value ? "bg-emerald-500/15 text-emerald-400" : "bg-slate-800 text-slate-400"}`}>
       {o.value ? "VALOR " : "EV "}
@@ -157,7 +150,7 @@ export function BetCard({
   );
 
   return (
-    <article className="card-enter rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 transition hover:border-orange-500/40 sm:p-4">
+    <article className="card-enter rounded-2xl border border-slate-800/80 bg-slate-900/60 p-3.5 transition hover:border-orange-500/40 sm:p-4">
       <div className="flex gap-3">
         <div
           className="ring shrink-0"
@@ -167,35 +160,71 @@ export function BetCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-400">
-              {KIND_LABEL[o.kind]}
+            <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+              {o.market}
+            </span>
+            {o.line !== null && (
+              <span className="rounded bg-slate-800/90 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-slate-300">
+                Línea {o.line}
+              </span>
+            )}
+            <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ${CONFIDENCE_STYLE[o.confidence]}`}>
+              Confianza {o.confidence}
             </span>
             {!compact && (
               <span className="text-[11px] text-slate-500">{o.matchup} · {localTime(o.startTime)}</span>
             )}
           </div>
-          <div className="mt-1 text-[15px] font-bold leading-snug text-slate-100">
+          <div className="mt-1 text-[15px] font-semibold leading-snug text-slate-100">
             {o.playerId && onPlayer ? (
               <button type="button" onClick={() => onPlayer(o.playerId!)} className="text-left hover:text-orange-400">
                 {o.pick}
               </button>
             ) : o.pick}
           </div>
+          <div className="mt-2 grid grid-cols-2 gap-1.5 text-[11px] sm:grid-cols-4">
+            <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 px-2 py-1.5">
+              <div className="text-slate-500">Cuota</div>
+              <div className="font-semibold tabular-nums text-slate-100">{o.hasRealOdds ? num(o.odds, 2) : `justa ${num(o.fairOdds, 2)}`}</div>
+            </div>
+            <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 px-2 py-1.5">
+              <div className="text-slate-500">% estimado</div>
+              <div className="font-semibold tabular-nums text-orange-300">{num(o.probability, 1)}%</div>
+            </div>
+            <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 px-2 py-1.5">
+              <div className="text-slate-500">% implícito</div>
+              <div className="font-semibold tabular-nums text-slate-200">{num(o.implied, 1)}%</div>
+              {o.marketProbability !== null && (
+                <div className="text-[10px] tabular-nums text-slate-500">sin vig {num(o.marketProbability, 1)}%</div>
+              )}
+            </div>
+            <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 px-2 py-1.5">
+              <div className="text-slate-500">Ventaja (EV)</div>
+              <div className={`font-semibold tabular-nums ${o.value ? "text-emerald-400" : "text-slate-400"}`}>
+                {o.edge === null ? "—" : `${o.edge > 0 ? "+" : ""}${num(o.edge, 1)}%`}
+              </div>
+            </div>
+          </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            {oddsChip}
             {edge}
-            <span className={`rounded-md border px-2 py-1 text-[11px] font-bold ${r[1]}`}>{r[0]}</span>
+            <span className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${r[1]}`}>{r[0]}</span>
+            {!o.hasRealOdds && <span className="text-[11px] text-slate-500">sin cuota real</span>}
           </div>
         </div>
       </div>
       <details className="mt-3 group">
         <summary className="flex items-center justify-between text-xs font-semibold text-orange-400">
-          <span>¿Por qué? · Probabilidad <span className="tabular-nums">{num(o.probability, 1)}%</span></span>
+          <span>¿Por qué? · Probabilidad estimada <span className="tabular-nums">{num(o.probability, 1)}%</span></span>
           <span className="text-slate-500 transition-transform group-open:rotate-180"><IconChevronDown size={14} /></span>
         </summary>
-        <div className="details-body mt-2">
+        <div className="details-body mt-2 space-y-2">
+          {o.facts && o.facts.length > 0 && (
+            <ul className="space-y-1 text-xs leading-relaxed text-slate-300">
+              {o.facts.map((f, i) => <li key={i} className="flex gap-2"><span className="text-orange-400">·</span><span>{f}</span></li>)}
+            </ul>
+          )}
           <p className="text-xs leading-relaxed text-slate-400">{o.explanation}</p>
-          <p className="mt-1.5 text-[11px] text-slate-600">Fuente de cuota: {o.book || "modelo"}</p>
+          <p className="text-[11px] text-slate-600">Fuente de cuota: {o.book || "modelo"}</p>
         </div>
       </details>
     </article>

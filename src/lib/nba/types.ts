@@ -73,6 +73,8 @@ export interface Game {
   venue: string;
   leaders: Leader[];
   odds: GameOdds | null;
+  /** Mejor pick con valor real (cuota y probabilidad estimada > implícita), si existe. */
+  bestPick?: Opportunity | null;
 }
 
 export interface PlayerLine {
@@ -171,6 +173,16 @@ export interface LogGame {
   pm: number | null;
 }
 
+export type Confidence = "alta" | "media" | "baja";
+export type PickSection =
+  | "ganador"
+  | "handicap"
+  | "totales"
+  | "puntos"
+  | "rebotes"
+  | "asistencias"
+  | "triples";
+
 export interface Opportunity {
   id: string;
   kind: "moneyline" | "spread" | "total" | "prop";
@@ -187,11 +199,24 @@ export interface Opportunity {
   odds: number | null; // cuota decimal
   book: string;
   hasRealOdds: boolean;
-  probability: number; // 0-100
-  implied: number | null; // % implícito de la cuota
+  probability: number; // 0-100 (estimada, sin vig cuando hay cuotas)
+  marketProbability: number | null; // % según cuotas (sin vig)
+  implied: number | null; // % implícito de la cuota (con vig)
   fairOdds: number;
   edge: number | null; // EV en % (p*cuota-1)
   value: boolean;
   risk: "bajo" | "medio" | "alto";
+  confidence: Confidence;
+  section: PickSection;
   explanation: string;
+  /** Detalles concretos para el "Por qué" (datos reales, sin inventar). */
+  facts?: string[];
+}
+
+/** Probabilidad de victoria de cada equipo según cuotas (sin vig), por partido. */
+export interface GameWinProb {
+  home: number;
+  away: number;
+  book: string;
+  source: "the-odds-api" | "espn";
 }

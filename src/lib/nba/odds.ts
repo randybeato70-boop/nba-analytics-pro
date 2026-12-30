@@ -2,7 +2,8 @@
 import { cached, setValue } from "./cache";
 import { getJson } from "./http";
 import type { BookOdds, GameOdds, PropMarket } from "./types";
-import { round } from "./stats";
+import { consensusOnLine } from "./market";
+import { median, round } from "./stats";
 
 const BASE = "https://api.the-odds-api.com/v4/sports/basketball_nba";
 
@@ -135,8 +136,8 @@ function parseEvent(ev: any): OddsApiGame {
       }
     }
   }
-  const spreadLine = mostCommon(spreadPts);
-  const totalLine = mostCommon(totalPts);
+  const spreadLine = median(spreadPts);
+  const totalLine = median(totalPts);
   let sHome: { p: number; b: string } | null = null;
   let sAway: { p: number; b: string } | null = null;
   let tOver: { p: number; b: string } | null = null;
@@ -208,6 +209,9 @@ export interface PropLine {
   line: number;
   over: number | null;
   under: number | null;
+  /** % sin vig del Over y del Under en la línea de consenso (mediana de casas). */
+  devigOver: number | null;
+  devigUnder: number | null;
   book: string;
 }
 
@@ -259,15 +263,27 @@ export async function getPlayerProps(eventId: string, force = false): Promise<Pr
           const line = mostCommon(arr.map((a) => a.point));
           if (line === null) continue;
           const same = arr.filter((a) => a.point === line);
-          const over = same.filter((a) => a.side === "Over").sort((a, b) => b.price - a.price)[0];
-          const under = same.filter((a) => a.side === "Under").sort((a, b) => b.price - a.price)[0];
+          // Consenso por casa: mejor precio de cada lado + probabilidad sin vig (mediana).
+          const byBook = new Map<string, { over: number | null; under: number | null }>();
+          for (const a of same) {
+            const row = byBook.get(a.book) ?? { over: null, under: null };
+            if (a.side === "Over") row.over = a.price;
+            if (a.side === "Under") row.under = a.price;
+            byBook.set(a.book, row);
+          }
+          const cons = consensusOnLine(
+            [...byBook.entries()].map(([book, r]) => ({ book, line, over: r.over, under: r.under })),
+          );
+          if (!cons) continue;
           out.push({
             player: arr[0].player,
             market: arr[0].market,
-            line,
-            over: over?.price ?? null,
-            under: under?.price ?? null,
-            book: (over ?? under)?.book ?? "",
+            line: cons.line,
+            over: cons.bestOver?.price ?? null,
+            under: cons.bestUnder?.price ?? null,
+            devigOver: cons.devig?.over ?? null,
+            devigUnder: cons.devig?.under ?? null,
+            book: cons.bestOver?.book ?? cons.bestUnder?.book ?? "",
           });
         }
         return out;

@@ -19,6 +19,7 @@ import {
   timeAgo,
   toInput,
 } from "./ui";
+import { selectTopPicks, winProbabilities } from "@/lib/nba/market";
 import {
   IconMenu,
   IconX,
@@ -82,15 +83,23 @@ async function api<T>(path: string, opts?: RequestInit): Promise<T> {
 
 const TRACKED_PLAYER_STATS = ["min", "pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "tpm", "tpa", "pm"] as const;
 
-function gameCard(g: Game, flashes: Set<string>, onOpen: () => void, onPlayer: (id: string) => void) {
+function gameCard(
+  g: Game,
+  flashes: Set<string>,
+  onOpen: () => void,
+  onPlayer: (id: string) => void,
+  highProbOnly = false,
+) {
   const hs = g.home.score, as = g.away.score;
   const final = g.status === "post";
   const hw = final && hs !== null && as !== null && hs > as;
   const aw = final && hs !== null && as !== null && as > hs;
   const o = g.odds;
+  const win = winProbabilities(o);
+  const best = selectTopPicks(g.bestPick ? [g.bestPick] : [], 1, highProbOnly)[0] ?? null;
   const pts = g.leaders.filter((l) => l.cat === "points").sort((a, b) => b.value - a.value);
   return (
-    <article className="card-enter rounded-2xl border border-slate-800 bg-slate-900/70 p-3.5 transition duration-200 hover:border-orange-500/50 hover:bg-slate-900 sm:p-4">
+    <article className="card-enter rounded-2xl border border-slate-800/80 bg-slate-900/60 p-3.5 transition duration-200 hover:border-orange-500/50 hover:bg-slate-900 sm:p-4">
       <button type="button" onClick={onOpen} className="block w-full text-left">
         <div className="mb-2 flex items-center justify-between gap-2">
           <StatusBadge g={g} />
@@ -100,15 +109,54 @@ function gameCard(g: Game, flashes: Set<string>, onOpen: () => void, onPlayer: (
           <div key={t.id} className="flex items-center gap-2.5 py-1">
             <TeamLogo src={t.logo} size={34} alt={t.abbr} />
             <div className="min-w-0 flex-1">
-              <div className={`truncate text-sm ${(i === 0 ? aw : hw) ? "font-bold text-white" : "text-slate-200"}`}>{t.name}</div>
-              <div className="text-[11px] text-slate-500">{t.record}</div>
+              <div className={`truncate text-sm ${(i === 0 ? aw : hw) ? "font-semibold text-white" : "text-slate-200"}`}>{t.name}</div>
+              <div className="text-[11px] text-slate-500">
+                {t.record}
+                {win && g.status === "pre" && (
+                  <span className="ml-2 font-semibold tabular-nums text-orange-300">
+                    {num(i === 0 ? win.away : win.home, 1)}%
+                  </span>
+                )}
+              </div>
             </div>
-            <div className={`text-2xl font-extrabold tabular-nums ${(i === 0 ? aw : hw) ? "text-white" : "text-slate-400"}`}>
+            <div className={`text-2xl font-bold tabular-nums ${(i === 0 ? aw : hw) ? "text-white" : "text-slate-400"}`}>
               {g.status === "pre" ? "" : <FlashNum value={t.score} flash={flashes.has(`score:${g.id}:${i === 0 ? "away" : "home"}`)} />}
             </div>
           </div>
         ))}
+        {win && g.status === "pre" && (
+          <div className="mt-2">
+            <div className="flex h-1 overflow-hidden rounded-full bg-slate-800">
+              <div className="bg-sky-400/70" style={{ width: `${win.away}%` }} />
+              <div className="bg-orange-400/80" style={{ width: `${win.home}%` }} />
+            </div>
+            <div className="mt-1 text-[10px] text-slate-500">
+              Prob. de victoria sin margen ({win.book}) · {g.away.abbr} <span className="tabular-nums text-slate-300">{num(win.away, 1)}%</span> / {g.home.abbr} <span className="tabular-nums text-slate-300">{num(win.home, 1)}%</span>
+            </div>
+          </div>
+        )}
       </button>
+      {g.status === "pre" && (
+        <div className="mt-2.5 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2 text-[11px]">
+          {best ? (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="font-semibold text-orange-400">Mejor pick</span>
+              <span className="text-slate-200">{best.pick}</span>
+              <span className="rounded bg-orange-500/12 px-1.5 py-0.5 font-semibold tabular-nums text-orange-300 ring-1 ring-orange-500/20">{num(best.probability, 1)}%</span>
+              <span className="tabular-nums text-slate-400">cuota {num(best.odds, 2)}</span>
+              <span className="ml-auto tabular-nums text-emerald-400">EV +{num(best.edge, 1)}%</span>
+            </div>
+          ) : (
+            <div className="text-slate-500">
+              Sin pick recomendado {!o
+                ? "(sin cuotas reales disponibles)"
+                : highProbOnly && g.bestPick
+                  ? `(ningún pick con EV > 0 alcanza ≥90%; mejor disponible ${num(g.bestPick.probability, 1)}%)`
+                  : "(ningún mercado supera la cuota sin valor positivo)"}
+            </div>
+          )}
+        </div>
+      )}
       {pts.length > 0 && (
         <div className="mt-2 text-[11px] text-slate-500">
           Líderes: {pts.slice(0, 3).map((l, i) => (
@@ -339,6 +387,7 @@ export default function NbaApp() {
   const [betsDate, setBetsDate] = useState<string>(() => etToday());
   const [betCat, setBetCat] = useState<"pts" | "ast" | "reb" | "tpm" | "pra" | "game">("pts");
   const [onlyHighProb, setOnlyHighProb] = useState(false);
+  const [onlyHighProbPicks, setOnlyHighProbPicks] = useState(false);
   const [onlyValue, setOnlyValue] = useState(false);
 
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -584,6 +633,10 @@ export default function NbaApp() {
               )}
             </div>
           )}
+          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
+            <input type="checkbox" checked={onlyHighProbPicks} onChange={(e) => setOnlyHighProbPicks(e.target.checked)} className="accent-orange-500" />
+            Solo alta prob. (≥90%)
+          </label>
         </div>
 
         {loading && !list ? (
@@ -604,7 +657,7 @@ export default function NbaApp() {
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {arr.map((g, i) => (
                     <div key={g.id} style={{ animationDelay: `${Math.min(i * 35, 210)}ms` }}>
-                      {gameCard(g, flashes, () => goGame(g.id), goPlayer)}
+                      {gameCard(g, flashes, () => goGame(g.id), goPlayer, onlyHighProbPicks)}
                     </div>
                   ))}
                 </div>

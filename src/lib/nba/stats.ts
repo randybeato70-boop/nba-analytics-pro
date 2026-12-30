@@ -2,6 +2,13 @@ export function mean(a: number[]): number {
   return a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
 }
 
+export function median(a: number[]): number {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
 export function std(a: number[]): number {
   if (a.length < 2) return 0;
   const m = mean(a);
