@@ -10,8 +10,9 @@ import type {
   PlayerLine,
 } from "@/lib/nba/types";
 import { BetCard, FlashNum, TeamLogo, num, pct, sign, StatusBadge, localTime } from "./ui";
+import { Gamecast } from "./Gamecast";
 
-export type GameTab = "away" | "home" | "bets";
+export type GameTab = "away" | "home" | "bets" | "live";
 
 function availabilityBadge(p: PlayerLine) {
   const status: AvailabilityStatus | undefined =
@@ -213,8 +214,41 @@ function BookTable({ books, awayAbbr, homeAbbr, source }: {
           {source === "the-odds-api" ? "The Odds API · precios por casa" : "ESPN / DraftKings (configura ODDS_API_KEY para más casas)"}
         </span>
       </div>
-      <div className="scroll-x mt-2 rounded-lg border border-slate-800">
-        <table className="stat-table w-full" style={{ minWidth: 500 }}>
+
+      {/* Mobile: tarjetas apiladas (nada se corta) */}
+      <div className="mt-3 grid gap-2 sm:hidden">
+        {list.map((b) => (
+          <div key={b.book} className="rounded-lg border border-slate-800 bg-slate-950/50 p-3">
+            <div className="mb-2 text-sm font-semibold text-slate-100">{b.book}</div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
+              <div>
+                <div className="text-slate-500">ML {awayAbbr}</div>
+                <div className="font-semibold tabular-nums text-slate-200">{num(b.moneyline.away, 2)}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">ML {homeAbbr}</div>
+                <div className="font-semibold tabular-nums text-slate-200">{num(b.moneyline.home, 2)}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Spread {homeAbbr}</div>
+                <div className="font-semibold tabular-nums text-slate-200">
+                  {b.spread ? `${sign(b.spread.home)} (${num(b.spread.homePrice, 2)} / ${num(b.spread.awayPrice, 2)})` : "–"}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Total</div>
+                <div className="font-semibold tabular-nums text-slate-200">
+                  {b.total ? `${b.total.line} (O ${num(b.total.over, 2)} / U ${num(b.total.under, 2)})` : "–"}
+                </div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop/tablet: tabla con scroll horizontal */}
+      <div className="scroll-x mt-2 hidden rounded-lg border border-slate-800 sm:block">
+        <table className="stat-table w-full" style={{ minWidth: 560 }}>
           <thead>
             <tr>
               <th>Casa</th>
@@ -246,7 +280,7 @@ function BookTable({ books, awayAbbr, homeAbbr, source }: {
 }
 
 interface ManualRef {
-  house: "Stake" | "Raza.do" | "Otra";
+  house: "Stake" | "Otra";
   market: string;
   player: string;
   line: string;
@@ -263,7 +297,9 @@ function ManualReference({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string
   const [ref, setRef] = useState<ManualRef>(() => {
     try {
       const raw = localStorage.getItem(key);
-      return raw ? { ...EMPTY_REF, ...JSON.parse(raw) } : EMPTY_REF;
+      const parsed = raw ? JSON.parse(raw) : null;
+      const house = parsed?.house === "Stake" || parsed?.house === "Otra" ? parsed.house : "Stake";
+      return { ...EMPTY_REF, ...(parsed ?? {}), house };
     } catch { return EMPTY_REF; }
   });
   useEffect(() => {
@@ -302,13 +338,13 @@ function ManualReference({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string
         <span className="text-[11px] text-slate-500">opcional · comparación local</span>
       </div>
       <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-        Introduce la línea que ves en <b>Stake</b>, <b>Raza.do</b> u otra casa para compararla con el modelo y las cuotas disponibles. No se consulta ni scrapinga ninguna casa externa.
+        Introduce la línea que ves en <b>Stake</b> u otra casa para compararla con el modelo y las cuotas disponibles. No se consulta ni se hace scraping de ninguna casa externa.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
         <label className="text-[11px] text-slate-400">
           Casa de referencia
           <select value={ref.house} onChange={(e) => set("house", e.target.value as ManualRef["house"])} className="mt-1 w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-2 text-xs text-slate-100">
-            <option>Stake</option><option>Raza.do</option><option>Otra</option>
+            <option>Stake</option><option>Otra</option>
           </select>
         </label>
         <label className="text-[11px] text-slate-400">
@@ -356,13 +392,52 @@ function ManualReference({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string
   );
 }
 
+type PropCat = "pts" | "ast" | "reb" | "tpm" | "pra";
+const PROP_CATS: { key: PropCat; label: string }[] = [
+  { key: "pts", label: "Puntos" },
+  { key: "ast", label: "Asistencias" },
+  { key: "reb", label: "Rebotes" },
+  { key: "tpm", label: "Triples" },
+  { key: "pra", label: "PRA" },
+];
+
 function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) => void }) {
   const gameBets = d.bets.filter((b) => b.kind !== "prop");
   const props = d.bets.filter((b) => b.kind === "prop");
-  const away = d.teams.find((t) => t.homeAway === "away")?.team;
-  const home = d.teams.find((t) => t.homeAway === "home")?.team;
+  const away = d.teams.find((t) => t.homeAway === "away");
+  const home = d.teams.find((t) => t.homeAway === "home");
   const [onlyValue, setOnlyValue] = useState(false);
-  const visible = (arr: Opportunity[]) => (onlyValue ? arr.filter((b) => b.value) : arr);
+  const [highProb, setHighProb] = useState(false);
+  const [cat, setCat] = useState<PropCat>("pts");
+  const visible = (arr: Opportunity[]) => arr.filter((b) => (!onlyValue || b.value) && (!highProb || b.probability >= 90));
+
+  // availability by player id (hide Out/Doubtful by default in prop lists)
+  const statusById = new Map<string, string | undefined>();
+  for (const bt of d.teams) for (const p of bt.players) statusById.set(p.id, p.availability ?? (p.dnp ? "dnp" : undefined));
+  const isOutish = (id?: string) => {
+    const s = statusById.get(id ?? "");
+    return s === "out" || s === "doubtful" || s === "dnp";
+  };
+
+  const catProps = visible(props.filter((p) => p.stat === cat && !isOutish(p.playerId)));
+
+  const grouped = (side: "away" | "home") => {
+    const list = catProps.filter((p) => p.teamSide === side);
+    const byPlayer = new Map<string, Opportunity[]>();
+    for (const o of list) {
+      const k = o.playerId ?? o.player ?? o.id;
+      const arr = byPlayer.get(k) ?? [];
+      arr.push(o);
+      byPlayer.set(k, arr);
+    }
+    return [...byPlayer.entries()]
+      .map(([k, arr]) => ({ key: k, playerId: arr[0].playerId, name: arr[0].player ?? "Jugador", items: arr.sort((a, b) => b.probability - a.probability) }))
+      .sort((a, b) => (b.items[0]?.probability ?? 0) - (a.items[0]?.probability ?? 0));
+  };
+
+  const awayGroups = grouped("away");
+  const homeGroups = grouped("home");
+  const otherProps = visible(props.filter((p) => p.stat === cat && !p.teamSide && !isOutish(p.playerId)));
 
   return (
     <div className="tab-enter space-y-4">
@@ -371,10 +446,16 @@ function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) =>
           <b className="text-slate-200">{d.bets.length}</b> recomendaciones de este partido ·
           líneas PTS, REB, AST, 3PM y PRA · tendencias L5 / L10 / temporada
         </div>
-        <label className="flex items-center gap-2 text-xs text-slate-300">
-          <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
-          Solo valor (EV+)
-        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={highProb} onChange={(e) => setHighProb(e.target.checked)} className="accent-emerald-500" />
+            Alta prob. +90%
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-300">
+            <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
+            Solo valor (EV+)
+          </label>
+        </div>
       </div>
 
       {d.bets.length === 0 && (
@@ -390,31 +471,67 @@ function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) =>
         </section>
       )}
 
-      {(["away", "home"] as const).map((side) => {
-        const list = visible(props.filter((p) => p.teamSide === side));
-        const team = side === "away" ? away : home;
-        if (!list.length) return null;
-        return (
-          <section key={side}>
-            <h3 className="mb-2 flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-400">
-              {team?.logo && <TeamLogo src={team.logo} size={20} />}
-              Props · {side === "away" ? "Equipo Visitante" : "Equipo Local"} ({team?.abbr ?? ""})
-              <span className="text-slate-600">({list.length})</span>
-            </h3>
-            <div className="grid gap-3 md:grid-cols-2">{list.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
-          </section>
-        );
-      })}
-      {visible(props.filter((p) => !p.teamSide)).length > 0 && (
-        <section>
-          <h3 className="mb-2 text-sm font-bold uppercase tracking-wider text-slate-400">Otros props</h3>
-          <div className="grid gap-3 md:grid-cols-2">
-            {visible(props.filter((p) => !p.teamSide)).map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400">Props por jugador (agrupadas por partido)</h3>
+          <span className="text-[11px] text-slate-500">Oculta Out/Doubtful por defecto</span>
+        </div>
+        <div className="scroll-x no-scrollbar -mx-1 px-1">
+          <div className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
+            {PROP_CATS.map((c) => {
+              const n = visible(props.filter((p) => p.stat === c.key && !isOutish(p.playerId))).length;
+              return (
+                <button
+                  key={c.key}
+                  type="button"
+                  onClick={() => setCat(c.key)}
+                  className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold ${cat === c.key ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"}`}
+                >
+                  {c.label} <span className={cat === c.key ? "text-slate-900/70" : "text-slate-500"}>({n})</span>
+                </button>
+              );
+            })}
           </div>
-        </section>
-      )}
+        </div>
 
-      <BookTable books={d.odds?.books} awayAbbr={away?.abbr ?? "V"} homeAbbr={home?.abbr ?? "L"} source={d.oddsSource} />
+        {([["away", away, awayGroups], ["home", home, homeGroups]] as const).map(([side, team, groups]) => (
+          <div key={side} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
+            <div className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-200">
+              {team?.team.logo && <TeamLogo src={team.team.logo} size={22} />}
+              <span>{side === "away" ? "Visitante" : "Local"} · {team?.team.abbr ?? ""}</span>
+              <span className="text-xs font-normal text-slate-500">({groups.length} jugadores)</span>
+            </div>
+            {groups.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+                No hay props activas para esta categoría en este equipo.
+              </div>
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {groups.map((g) => (
+                  <div key={g.key} className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <button type="button" onClick={() => g.playerId && onPlayer(g.playerId)} className="truncate text-sm font-semibold text-slate-100 hover:text-orange-400">
+                        {g.name}
+                      </button>
+                      <span className="shrink-0 text-[10px] text-slate-500">{g.items.length} línea{g.items.length === 1 ? "" : "s"}</span>
+                    </div>
+                    {g.items.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        ))}
+
+        {otherProps.length > 0 && (
+          <div>
+            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Otras líneas</h4>
+            <div className="grid gap-3 md:grid-cols-2">{otherProps.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
+          </div>
+        )}
+      </section>
+
+      <BookTable books={d.odds?.books} awayAbbr={away?.team.abbr ?? "V"} homeAbbr={home?.team.abbr ?? "L"} source={d.oddsSource} />
       <ManualReference d={d} onPlayer={onPlayer} />
     </div>
   );
@@ -443,14 +560,15 @@ export function GameDetailView({
   const home = d.teams.find((t) => t.homeAway === "home");
   const scoreFlash = (side: string) => flashes.has(`score:${d.game.id}:${side}`);
   const statusTxt = d.game.status === "in"
-    ? <span className="inline-flex items-center gap-1.5 font-bold text-red-400"><span className="live-dot">●</span> EN VIVO · {d.game.statusText}</span>
+    ? <span className="font-medium text-slate-400">{d.game.statusText}</span>
     : d.game.status === "post"
-      ? "Final"
-      : `${localTime(d.game.startTime)} (hora local)`;
+      ? <span className="font-medium text-slate-400">Final</span>
+      : <span className="font-medium text-slate-400">{localTime(d.game.startTime)} (hora local)</span>;
   const tabs: [GameTab, string][] = [
     ["away", `Visitante · ${away?.team.abbr ?? ""}`],
     ["home", `Local · ${home?.team.abbr ?? ""}`],
     ["bets", `Apuestas y Props${d.bets.length ? ` · ${d.bets.length}` : ""}`],
+    ...(d.game.status === "in" ? ([["live", "En vivo · Gamecast"]] as [GameTab, string][]) : []),
   ];
 
   return (
@@ -506,7 +624,13 @@ export function GameDetailView({
         </div>
       </div>
 
-      {tab !== "bets" && (
+      {tab === "live" && d.game.status === "in" && (
+        <div className="tab-enter rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4">
+          <Gamecast gameId={d.game.id} isLive={d.game.status === "in"} />
+        </div>
+      )}
+
+      {(tab === "away" || tab === "home") && (
         <div className="tab-enter">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-bold uppercase tracking-wider text-slate-300">

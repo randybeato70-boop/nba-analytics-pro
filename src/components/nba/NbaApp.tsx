@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Game, GameDetail } from "@/lib/nba/types";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { Game, GameDetail, Opportunity } from "@/lib/nba/types";
 import { GameDetailView, type GameTab } from "./GameDetailView";
 import { PlayerView, type PlayerPayload } from "./PlayerView";
 import {
+  BetCard,
   clockTime,
   etToday,
   FlashNum,
@@ -40,6 +41,8 @@ type Route =
   | { kind: "game"; id: string }
   | { kind: "player"; id: string }
   | { kind: "settings" };
+
+type Section = "today" | "tomorrow" | "bets" | "standings" | "leaders" | "live";
 
 function parseRoute(): Route {
   const h = location.hash || "#/";
@@ -103,10 +106,10 @@ function gameCard(g: Game, flashes: Set<string>, onOpen: () => void, onPlayer: (
       {o && g.status === "pre" && (
         <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-800 pt-2 text-[11px] text-slate-500">
           {(o.moneyline.home || o.moneyline.away) && (
-            <span>ML <b className="text-slate-300">{g.away.abbr} {num(o.moneyline.away, 2)}</b> / <b className="text-slate-300">{g.home.abbr} {num(o.moneyline.home, 2)}</b></span>
+            <span>ML <b className="tabular-nums text-slate-300">{g.away.abbr} {num(o.moneyline.away, 2)}</b> / <b className="tabular-nums text-slate-300">{g.home.abbr} {num(o.moneyline.home, 2)}</b></span>
           )}
-          {o.spread && <span>Spread <b className="text-slate-300">{g.home.abbr} {sign(o.spread.home)}</b></span>}
-          {o.total && <span>Total <b className="text-slate-300">{o.total.line}</b></span>}
+          {o.spread && <span>Spread <b className="tabular-nums text-slate-300">{g.home.abbr} {sign(o.spread.home)}</b></span>}
+          {o.total && <span>Total <b className="tabular-nums text-slate-300">{o.total.line}</b></span>}
           <span className="ml-auto truncate text-slate-600">{o.book}</span>
         </div>
       )}
@@ -117,13 +120,174 @@ function gameCard(g: Game, flashes: Set<string>, onOpen: () => void, onPlayer: (
   );
 }
 
+function SideDrawer({
+  open,
+  onClose,
+  section,
+  setSection,
+  liveCount,
+}: {
+  open: boolean;
+  onClose: () => void;
+  section: Section;
+  setSection: (s: Section) => void;
+  liveCount: number;
+}) {
+  const items: { id: Section; icon: string; label: string; hint?: string }[] = [
+    { id: "today", icon: "📅", label: "Juegos de Hoy", hint: "Partidos del día actual" },
+    { id: "tomorrow", icon: "⏭️", label: "Juegos de Mañana", hint: "Partidos del día siguiente" },
+    { id: "bets", icon: "🎯", label: "Apuestas y Props", hint: "Agrupadas por partido" },
+    { id: "standings", icon: "📊", label: "Tabla de Posiciones", hint: "Este y Oeste" },
+    { id: "leaders", icon: "🔥", label: "Líderes / Tendencias", hint: "Alta prob. +90%" },
+    { id: "live", icon: "🔴", label: "En Vivo", hint: liveCount > 0 ? `${liveCount} en juego` : "Gamecast rápido" },
+  ];
+  return (
+    <>
+      <div
+        className={`fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px] transition-opacity duration-200 ${open ? "opacity-100" : "pointer-events-none opacity-0"}`}
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <aside
+        className={`fixed left-0 top-0 z-50 flex h-full w-[290px] max-w-[86vw] flex-col border-r border-slate-800 bg-slate-950/98 shadow-2xl transition-transform duration-250 ${open ? "translate-x-0" : "-translate-x-full"}`}
+        aria-label="Navegación"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="text-2xl">🏀</span>
+            <div>
+              <div className="text-sm font-extrabold tracking-tight text-slate-100">NBA Analytics Pro</div>
+              <div className="text-[10px] text-slate-500">Navegación</div>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-800 bg-slate-900 px-2 py-1 text-sm text-slate-300 hover:bg-slate-800" aria-label="Cerrar menú">✕</button>
+        </div>
+        <nav className="flex-1 overflow-y-auto p-2">
+          {items.map((it) => {
+            const active = section === it.id;
+            return (
+              <button
+                key={it.id}
+                type="button"
+                onClick={() => { setSection(it.id); onClose(); }}
+                className={`mb-1 flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${active ? "bg-orange-500/15 text-orange-300 ring-1 ring-orange-500/30" : "text-slate-200 hover:bg-slate-900"}`}
+              >
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-base">{it.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{it.label}</span>
+                  {it.hint && <span className="block truncate text-[11px] text-slate-500">{it.hint}</span>}
+                </span>
+                {it.id === "live" && liveCount > 0 && (
+                  <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-300">{liveCount}</span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+        <div className="border-t border-slate-800 px-4 py-3 text-[11px] text-slate-500">
+          Datos: ESPN + Odds API · uso informativo.
+        </div>
+      </aside>
+    </>
+  );
+}
+
+type StandingRow = { name: string; abbr: string; logo: string; w: number; l: number; pct: number; gb: string; seed: number; streak: string };
+
+async function fetchStandings(): Promise<{ east: StandingRow[]; west: StandingRow[] }> {
+  const res = await fetch("/api/standings", { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = await res.json();
+  const groups = data?.children ?? [];
+  const parseGroup = (g: any): StandingRow[] => {
+    const entries = g?.standings?.entries ?? [];
+    return entries.map((e: any, i: number) => {
+      const stats = new Map((e?.stats ?? []).map((s: any) => [s.name ?? s.abbreviation, s]));
+      const get = (...keys: string[]) => {
+        for (const k of keys) { const v: any = stats.get(k); if (v?.value !== undefined) return Number(v.value); if (v?.displayValue !== undefined) return Number(v.displayValue); }
+        return 0;
+      };
+      const getStr = (...keys: string[]) => {
+        for (const k of keys) { const v: any = stats.get(k); if (v?.displayValue) return String(v.displayValue); }
+        return "—";
+      };
+      return {
+        name: String(e?.team?.displayName ?? e?.team?.name ?? ""),
+        abbr: String(e?.team?.abbreviation ?? ""),
+        logo: String(e?.team?.logos?.[0]?.href ?? (e?.team?.abbreviation ? `https://a.espncdn.com/i/teamlogos/nba/500/${String(e.team.abbreviation).toLowerCase()}.png` : "")),
+        w: get("wins", "W"),
+        l: get("losses", "L"),
+        pct: get("winPercent", "PCT", "percentage"),
+        gb: getStr("gamesBehind", "GB"),
+        seed: get("playoffSeed", "seed") || i + 1,
+        streak: getStr("streak", "STRK"),
+      };
+    }).sort((a: StandingRow, b: StandingRow) => (a.seed || 99) - (b.seed || 99) || b.pct - a.pct);
+  };
+  const eastRaw = groups.find((g: any) => /east/i.test(g?.name ?? g?.abbreviation ?? ""));
+  const westRaw = groups.find((g: any) => /west/i.test(g?.name ?? g?.abbreviation ?? ""));
+  return { east: eastRaw ? parseGroup(eastRaw) : [], west: westRaw ? parseGroup(westRaw) : [] };
+}
+
+function StandingsTable({ rows, title }: { rows: StandingRow[]; title: string }) {
+  return (
+    <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-3 sm:p-4">
+      <h3 className="mb-3 text-sm font-bold uppercase tracking-wider text-slate-300">{title}</h3>
+      <div className="scroll-x rounded-lg border border-slate-800">
+        <table className="stat-table w-full" style={{ minWidth: 420 }}>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Equipo</th>
+              <th>V</th>
+              <th>D</th>
+              <th>%</th>
+              <th>GB</th>
+              <th>Racha</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.abbr} className={r.seed <= 6 ? "" : r.seed <= 10 ? "opacity-95" : "opacity-80"}>
+                <td className="tabular-nums text-slate-500">{r.seed || "–"}</td>
+                <td>
+                  <div className="flex items-center gap-2">
+                    {r.logo ? <TeamLogo src={r.logo} size={20} alt={r.abbr} /> : null}
+                    <span className="font-semibold text-slate-100">{r.abbr}</span>
+                    <span className="hidden text-slate-500 sm:inline">{r.name}</span>
+                  </div>
+                </td>
+                <td className="tabular-nums text-slate-200">{r.w}</td>
+                <td className="tabular-nums text-slate-200">{r.l}</td>
+                <td className="tabular-nums text-slate-200">{r.pct ? r.pct.toFixed(3).replace(/^0/, "") : "—"}</td>
+                <td className="tabular-nums text-slate-400">{r.gb}</td>
+                <td className="tabular-nums text-slate-400">{r.streak}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[10px] text-slate-600">Top 6: playoffs directos · 7-10: play-in (referencia visual).</p>
+    </div>
+  );
+}
+
 export default function NbaApp() {
   const [route, setRoute] = useState<Route>({ kind: "games" });
-  const [date, setDate] = useState<string>(() => etToday());
+  const [section, setSection] = useState<Section>("today");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
+  const [todayDate, setTodayDate] = useState<string>(() => etToday());
+  const tomorrowDate = useMemo(() => shiftDate(todayDate, 1), [todayDate]);
+  const activeDate = section === "tomorrow" ? tomorrowDate : todayDate;
+
   const [games, setGames] = useState<Game[] | null>(null);
   const [gamesAt, setGamesAt] = useState<string | null>(null);
   const [gamesError, setGamesError] = useState<string | null>(null);
   const [gamesLoading, setGamesLoading] = useState(true);
+
+  // tomorrow/secondary list cache for bets/leaders sections
+  const [tomorrowGames, setTomorrowGames] = useState<Game[] | null>(null);
 
   const [detail, setDetail] = useState<GameDetail | null>(null);
   const [detailAt, setDetailAt] = useState<string | null>(null);
@@ -140,6 +304,20 @@ export default function NbaApp() {
   const [refreshing, setRefreshing] = useState(false);
   const [flashes, setFlashes] = useState<Set<string>>(new Set());
 
+  // standings
+  const [standings, setStandings] = useState<{ east: StandingRow[]; west: StandingRow[] } | null>(null);
+  const [standingsError, setStandingsError] = useState<string | null>(null);
+  const [standingsLoading, setStandingsLoading] = useState(false);
+
+  // bets/leaders data (from today's games detail-less? we use /api/bets?date=)
+  const [bets, setBets] = useState<Opportunity[] | null>(null);
+  const [betsLoading, setBetsLoading] = useState(false);
+  const [betsError, setBetsError] = useState<string | null>(null);
+  const [betsDate, setBetsDate] = useState<string>(() => etToday());
+  const [betCat, setBetCat] = useState<"pts" | "ast" | "reb" | "tpm" | "pra" | "game">("pts");
+  const [onlyHighProb, setOnlyHighProb] = useState(true);
+  const [onlyValue, setOnlyValue] = useState(false);
+
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevScores = useRef<Map<string, { home: number | null; away: number | null }>>(new Map());
   const prevPlayerStats = useRef<Map<string, number | null>>(new Map());
@@ -155,12 +333,12 @@ export default function NbaApp() {
     flashTimer.current = setTimeout(() => setFlashes(new Set()), 1600);
   }, []);
 
-  const refreshGames = useCallback(async (silent = false, force = false) => {
+  const fetchGamesForDate = useCallback(async (d: string, silent = false, force = false) => {
     if (!silent) setGamesLoading(true);
     try {
-      const d = await api<GamesPayload>(`/api/games?date=${date}${force ? "&refresh=1" : ""}`);
+      const data = await api<GamesPayload>(`/api/games?date=${d}${force ? "&refresh=1" : ""}`);
       const changed: string[] = [];
-      for (const g of d.games) {
+      for (const g of data.games) {
         const prev = prevScores.current.get(g.id);
         if (prev) {
           if (prev.home !== g.home.score) changed.push(`score:${g.id}:home`);
@@ -168,16 +346,25 @@ export default function NbaApp() {
         }
         prevScores.current.set(g.id, { home: g.home.score, away: g.away.score });
       }
-      setGames(d.games);
-      setGamesAt(d.updatedAt);
+      // games = today's games (used for live badges/section)
+      if (d === todayDate) {
+        setGames(data.games);
+        setGamesAt(data.updatedAt);
+      }
+      if (d === tomorrowDate) {
+        setTomorrowGames(data.games);
+        if (section === "tomorrow") setGamesAt(data.updatedAt);
+      }
       setGamesError(null);
       if (silent) addFlashes(changed);
+      return data.games;
     } catch (e) {
       if (!silent) setGamesError(e instanceof Error ? e.message : "Error al cargar partidos");
+      return null;
     } finally {
       if (!silent) setGamesLoading(false);
     }
-  }, [date, addFlashes]);
+  }, [addFlashes, section, todayDate, tomorrowDate]);
 
   const refreshDetail = useCallback(async (id: string, silent = false, force = false) => {
     if (!silent) setDetailLoading(true);
@@ -218,10 +405,28 @@ export default function NbaApp() {
   }, [addFlashes]);
 
   const loadStatus = useCallback(async () => {
+    try { setStatus(await api<StatusPayload>("/api/status")); } catch { /* ignore */ }
+  }, []);
+
+  const loadStandings = useCallback(async () => {
+    setStandingsLoading(true);
     try {
-      const s = await api<StatusPayload>("/api/status");
-      setStatus(s);
-    } catch { /* no bloquear la UI */ }
+      setStandings(await fetchStandings());
+      setStandingsError(null);
+    } catch (e) {
+      setStandingsError(e instanceof Error ? e.message : "No se pudieron cargar standings");
+    } finally { setStandingsLoading(false); }
+  }, []);
+
+  const loadBets = useCallback(async (d: string) => {
+    setBetsLoading(true);
+    try {
+      const data = await api<{ items: Opportunity[] }>(`/api/bets?date=${d}`);
+      setBets(data.items ?? []);
+      setBetsError(null);
+    } catch (e) {
+      setBetsError(e instanceof Error ? e.message : "Error al cargar apuestas");
+    } finally { setBetsLoading(false); }
   }, []);
 
   const navigate = useCallback((hash: string) => {
@@ -233,10 +438,7 @@ export default function NbaApp() {
     const onHash = () => setRoute(parseRoute());
     window.addEventListener("hashchange", onHash);
     window.addEventListener("popstate", onHash);
-    return () => {
-      window.removeEventListener("hashchange", onHash);
-      window.removeEventListener("popstate", onHash);
-    };
+    return () => { window.removeEventListener("hashchange", onHash); window.removeEventListener("popstate", onHash); };
   }, []);
 
   useEffect(() => {
@@ -245,13 +447,25 @@ export default function NbaApp() {
     return () => clearInterval(id);
   }, [loadStatus]);
 
-  // Carga por ruta (silenciosa en polling: no recarga la página ni pierde scroll/pestaña)
+  // initial / section data loading
+  useEffect(() => {
+    if (route.kind !== "games") return;
+    if (section === "today") { void fetchGamesForDate(todayDate); }
+    else if (section === "tomorrow") { void fetchGamesForDate(tomorrowDate); }
+    else if (section === "live") { void fetchGamesForDate(todayDate); }
+    else if (section === "standings") { if (!standings) void loadStandings(); void fetchGamesForDate(todayDate, true); }
+    else if (section === "bets" || section === "leaders") {
+      void fetchGamesForDate(todayDate, true);
+      void loadBets(betsDate);
+    }
+  }, [route.kind, section, todayDate, tomorrowDate, betsDate, fetchGamesForDate, loadStandings, loadBets, standings]);
+
+  // detail / player route loads
   useEffect(() => {
     const kind = route.kind;
     const id = route.kind === "game" || route.kind === "player" ? route.id : "";
     queueMicrotask(() => {
-      if (kind === "games") void refreshGames();
-      else if (kind === "game") void refreshDetail(id);
+      if (kind === "game") void refreshDetail(id);
       else if (kind === "player") {
         setPlayerLoading(true); setPlayerError(null);
         api<PlayerPayload>(`/api/players/${id}`)
@@ -260,139 +474,403 @@ export default function NbaApp() {
           .finally(() => setPlayerLoading(false));
       }
     });
-  }, [route, date, refreshGames, refreshDetail]);
+  }, [route, refreshDetail]);
 
-  // Polling en segundo plano cada 20 s cuando hay partidos EN VIVO
+  // Polling live
   useEffect(() => {
     const tick = async () => {
       if (document.hidden) return;
       const liveInList = games?.some((g) => g.status === "in") ?? false;
-      if (route.kind === "games" && liveInList) await refreshGames(true);
+      if (route.kind === "games" && (section === "today" || section === "live") && liveInList) await fetchGamesForDate(todayDate, true);
       if (route.kind === "game" && (detail?.game.status === "in" || liveInList)) {
         await refreshDetail(route.id, true);
       }
     };
     const id = setInterval(tick, 20000);
     return () => clearInterval(id);
-  }, [route, games, detail, refreshGames, refreshDetail]);
+  }, [route, section, games, detail, fetchGamesForDate, refreshDetail, todayDate]);
 
-  const isLive = route.kind === "game"
-    ? detail?.game.status === "in" || (games?.find((g) => g.id === route.id)?.status === "in")
-    : games?.some((g) => g.status === "in");
-
+  const liveGames = useMemo(() => (games ?? []).filter((g) => g.status === "in"), [games]);
+  const isLive = route.kind === "game" ? detail?.game.status === "in" || liveGames.some((g) => g.id === route.id) : liveGames.length > 0;
   const lastUpdate = route.kind === "game" ? detailAt : gamesAt;
+
   const onManualRefresh = async () => {
     setRefreshing(true);
     try {
       await api("/api/refresh", { method: "POST" });
       if (route.kind === "game") await refreshDetail(route.id, false, true);
-      else if (route.kind === "games") await refreshGames(false, true);
+      else if (route.kind === "games") {
+        if (section === "tomorrow") await fetchGamesForDate(tomorrowDate, false, true);
+        else await fetchGamesForDate(todayDate, false, true);
+        if (section === "bets" || section === "leaders") await loadBets(betsDate);
+        if (section === "standings") await loadStandings();
+      }
       await loadStatus();
-    } catch { /* se refleja en el estado */ }
+    } catch { /* ignore */ }
     finally { setRefreshing(false); }
   };
 
   const goGame = (id: string) => { setTab("away"); navigate(`#/game/${id}`); };
   const goPlayer = (id: string) => { navigate(`#/player/${id}`); };
-  const goGames = () => { navigate("#/"); };
+  const goGames = (s: Section = "today") => { setSection(s); navigate("#/"); };
   const goSettings = () => { navigate("#/settings"); };
 
-  const setNewDate = (d: string) => {
-    setDate(d);
-    prevScores.current.clear();
+  // When selecting a section from drawer while on a detail route, go home.
+  const selectSection = (s: Section) => {
+    setSection(s);
     if (route.kind !== "games") navigate("#/");
   };
 
-  const dateNav = (
-    <div className="mb-4 flex flex-wrap items-center gap-2">
-      <button type="button" aria-label="Día anterior" onClick={() => setNewDate(shiftDate(date, -1))} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">←</button>
-      <input
-        type="date"
-        aria-label="Fecha"
-        value={toInput(date)}
-        onChange={(e) => { if (e.target.value) setNewDate(fromInput(e.target.value)); }}
-        className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100"
-      />
-      <button type="button" aria-label="Día siguiente" onClick={() => setNewDate(shiftDate(date, 1))} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">→</button>
-      {date !== (status?.today ?? etToday()) && (
-        <button type="button" onClick={() => setNewDate(status?.today ?? etToday())} className="rounded-xl bg-orange-500 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-orange-400">Hoy</button>
-      )}
-      <span className="ml-1 text-sm capitalize text-slate-400">{prettyDate(date)}</span>
+  const today = todayDate;
+  const titleBySection: Record<Section, string> = {
+    today: "Juegos de Hoy",
+    tomorrow: "Juegos de Mañana",
+    bets: "Apuestas y Props",
+    standings: "Tabla de Posiciones",
+    leaders: "Líderes / Tendencias",
+    live: "En Vivo",
+  };
+
+  // ---------- RENDER SECTIONS ----------
+  const renderGamesList = (list: Game[] | null, loading: boolean, error: string | null, dateStr: string, emptyMsg: string) => {
+    const groups = list ? {
+      live: list.filter((g) => g.status === "in"),
+      pre: list.filter((g) => g.status === "pre"),
+      post: list.filter((g) => g.status === "post"),
+    } : null;
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">{titleBySection[section]}</h2>
+            <p className="text-xs capitalize text-slate-500">{prettyDate(dateStr)}</p>
+          </div>
+          {section === "today" && (
+            <div className="flex items-center gap-2">
+              <button type="button" aria-label="Día anterior" onClick={() => { const d = shiftDate(todayDate, -1); setTodayDate(d); setBetsDate(d); }} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">←</button>
+              <input
+                type="date"
+                aria-label="Fecha"
+                value={toInput(todayDate)}
+                onChange={(e) => { if (e.target.value) { const d = fromInput(e.target.value); setTodayDate(d); setBetsDate(d); } }}
+                className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100"
+              />
+              <button type="button" aria-label="Día siguiente" onClick={() => { const d = shiftDate(todayDate, 1); setTodayDate(d); setBetsDate(d); }} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">→</button>
+              {todayDate !== (status?.today ?? etToday()) && (
+                <button type="button" onClick={() => { const d = status?.today ?? etToday(); setTodayDate(d); setBetsDate(d); }} className="rounded-xl bg-orange-500 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-orange-400">Hoy</button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {loading && !list ? (
+          <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando partidos…</div>
+        ) : error ? (
+          <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {error}</div>
+        ) : groups && groups.live.length + groups.pre.length + groups.post.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-slate-400">{emptyMsg}</div>
+        ) : groups && (
+          <div className="space-y-5">
+            {([
+              ["En vivo", groups.live],
+              ["Por jugar", groups.pre],
+              ["Finalizados", groups.post],
+            ] as [string, Game[]][]).map(([title, arr]) => arr.length ? (
+              <section key={title}>
+                <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">{title} <span className="text-slate-600">({arr.length})</span></h3>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                  {arr.map((g, i) => (
+                    <div key={g.id} style={{ animationDelay: `${Math.min(i * 35, 210)}ms` }}>
+                      {gameCard(g, flashes, () => goGame(g.id), goPlayer)}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null)}
+          </div>
+        )}
+        <p className="text-[11px] text-slate-600">Actualizado {gamesAt ? clockTime(gamesAt) : "…"} · polling automático cada 20 s si hay partidos en vivo.</p>
+      </div>
+    );
+  };
+
+  const renderLiveSection = () => {
+    const list = (games ?? []).filter((g) => g.status === "in");
+    return (
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">En Vivo</h2>
+          <p className="text-xs text-slate-500">Acceso rápido a partidos en juego y su Gamecast.</p>
+        </div>
+        {gamesLoading && !games ? (
+          <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando partidos…</div>
+        ) : list.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center">
+            <div className="text-sm text-slate-300">No hay partidos en vivo ahora mismo.</div>
+            <div className="mt-2 text-xs text-slate-500">Cuando empiece un juego, aparecerá aquí con acceso directo al Gamecast.</div>
+            <button type="button" onClick={() => selectSection("today")} className="mt-4 rounded-lg bg-orange-500 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-orange-400">Ver juegos de hoy</button>
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {list.map((g) => (
+              <div key={g.id} className="rounded-2xl border border-red-500/25 bg-slate-900/70 p-3.5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <StatusBadge g={g} />
+                  <span className="truncate text-[11px] text-slate-500">{g.venue}</span>
+                </div>
+                <div className="space-y-1">
+                  {[g.away, g.home].map((t) => (
+                    <div key={t.id} className="flex items-center gap-2">
+                      <TeamLogo src={t.logo} size={26} alt={t.abbr} />
+                      <span className="min-w-0 flex-1 truncate text-sm text-slate-200">{t.abbr}</span>
+                      <span className="text-xl font-extrabold tabular-nums text-white">{t.score ?? "–"}</span>
+                    </div>
+                  ))}
+                </div>
+                <button type="button" onClick={() => { goGame(g.id); setTab("live"); }} className="mt-3 w-full rounded-lg bg-red-500/15 px-3 py-2 text-sm font-bold text-red-300 ring-1 ring-red-500/30 hover:bg-red-500/20">
+                  Abrir Gamecast en vivo →
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderStandingsSection = () => (
+    <div className="space-y-4">
+      <div>
+        <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">Tabla de Posiciones</h2>
+        <p className="text-xs text-slate-500">Conferencia Este y Oeste (fuente ESPN).</p>
+      </div>
+      {standingsLoading && !standings ? (
+        <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando tabla…</div>
+      ) : standingsError ? (
+        <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {standingsError}</div>
+      ) : standings ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          <StandingsTable title="Este" rows={standings.east} />
+          <StandingsTable title="Oeste" rows={standings.west} />
+        </div>
+      ) : null}
     </div>
   );
 
-  const liveGroups = games ? {
-    live: games.filter((g) => g.status === "in"),
-    pre: games.filter((g) => g.status === "pre"),
-    post: games.filter((g) => g.status === "post"),
-  } : null;
+  const renderBetsSection = (leadersMode: boolean) => {
+    const source = (bets ?? []).filter((o) => {
+      if (leadersMode && o.probability < 90) return false;
+      if (!leadersMode && onlyHighProb && o.probability < 90) return false;
+      if (onlyValue && !o.value) return false;
+      if (betCat === "game") return o.kind !== "prop";
+      return o.kind === "prop" && o.stat === betCat;
+    });
+
+    // group by matchup then by player (for props) or just by matchup
+    const byMatchup = new Map<string, Opportunity[]>();
+    for (const o of source) {
+      const k = o.matchup || o.gameId;
+      const arr = byMatchup.get(k) ?? [];
+      arr.push(o);
+      byMatchup.set(k, arr);
+    }
+    const matchups = [...byMatchup.entries()].map(([k, items]) => ({
+      key: k,
+      matchup: k,
+      startTime: items[0]?.startTime,
+      gameId: items[0]?.gameId,
+      items: items.sort((a, b) => b.probability - a.probability),
+    })).sort((a, b) => (b.items[0]?.probability ?? 0) - (a.items[0]?.probability ?? 0));
+
+    const cats: { key: typeof betCat; label: string }[] = [
+      { key: "pts", label: "Puntos" },
+      { key: "ast", label: "Asistencias" },
+      { key: "reb", label: "Rebotes" },
+      { key: "tpm", label: "Triples" },
+      { key: "pra", label: "PRA" },
+      { key: "game", label: "Partido" },
+    ];
+
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">{leadersMode ? "Líderes / Tendencias" : "Apuestas y Props"}</h2>
+            <p className="text-xs text-slate-500">
+              {leadersMode ? "Jugadores/mercados con alta probabilidad (+90%) y tendencias destacadas." : "Agrupadas por partido, con filtros por categoría."}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              aria-label="Fecha"
+              value={toInput(betsDate)}
+              onChange={(e) => { if (e.target.value) setBetsDate(fromInput(e.target.value)); }}
+              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100"
+            />
+            <button type="button" onClick={() => void loadBets(betsDate)} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">Cargar</button>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3 space-y-3">
+          <div className="scroll-x no-scrollbar -mx-1 px-1">
+            <div className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
+              {cats.map((c) => (
+                <button key={c.key} type="button" onClick={() => setBetCat(c.key)} className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold ${betCat === c.key ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"}`}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={onlyHighProb || leadersMode} disabled={leadersMode} onChange={(e) => setOnlyHighProb(e.target.checked)} className="accent-emerald-500" />
+              Alta prob. +90% {leadersMode && <span className="text-slate-500">(fijo en tendencias)</span>}
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
+              Solo valor (EV+)
+            </label>
+            <span className="ml-auto text-[11px] text-slate-500">{source.length} líneas</span>
+          </div>
+        </div>
+
+        {betsLoading && !bets ? (
+          <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando apuestas…</div>
+        ) : betsError ? (
+          <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {betsError}</div>
+        ) : matchups.length === 0 ? (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-sm text-slate-400">
+            No hay recomendaciones para este filtro/fecha.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {matchups.map((m) => {
+              // group by player inside matchup for props
+              const byPlayer = new Map<string, Opportunity[]>();
+              for (const o of m.items) {
+                const k = o.kind === "prop" ? (o.playerId ?? o.player ?? o.id) : `__game__${o.id}`;
+                const arr = byPlayer.get(k) ?? [];
+                arr.push(o);
+                byPlayer.set(k, arr);
+              }
+              const playerGroups = [...byPlayer.entries()].map(([k, items]) => ({
+                key: k,
+                isProp: items[0].kind === "prop",
+                name: items[0].player ?? items[0].pick,
+                playerId: items[0].playerId,
+                items,
+              })).sort((a, b) => (b.items[0]?.probability ?? 0) - (a.items[0]?.probability ?? 0));
+
+              return (
+                <section key={m.key} className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3 sm:p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-slate-100">{m.matchup}</h3>
+                      <p className="text-[11px] text-slate-500">{m.startTime ? new Date(m.startTime).toLocaleString("es") : ""}</p>
+                    </div>
+                    {m.gameId && (
+                      <button type="button" onClick={() => goGame(m.gameId)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-orange-500/50 hover:text-orange-300">
+                        Ver partido →
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {playerGroups.map((pg) => (
+                      <div key={pg.key} className="space-y-2">
+                        {pg.isProp && (
+                          <div className="flex items-center justify-between gap-2 px-1">
+                            <button type="button" onClick={() => pg.playerId && goPlayer(pg.playerId)} className="truncate text-sm font-semibold text-slate-100 hover:text-orange-400">
+                              {pg.name}
+                            </button>
+                            <span className="text-[10px] text-slate-500">{pg.items[0]?.stat?.toUpperCase() ?? "PROP"}</span>
+                          </div>
+                        )}
+                        {pg.items.map((o) => <BetCard key={o.id} o={o} compact onPlayer={goPlayer} />)}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+        <p className="text-[11px] text-slate-600">Las líneas se agrupan por partido. Filtra por categoría (Puntos, Asistencias, Rebotes, Triples, PRA) y por probabilidad +90%.</p>
+      </div>
+    );
+  };
+
+  // ---------- MAIN RENDER ----------
+  const activeSectionLabel = route.kind === "games" ? titleBySection[section] : route.kind === "settings" ? "Cuotas y casas" : "Detalle";
 
   return (
     <div className="min-h-screen text-slate-100">
+      <SideDrawer
+        open={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        section={section}
+        setSection={selectSection}
+        liveCount={liveGames.length}
+      />
+
       <header className="sticky top-0 z-30 border-b border-slate-800 bg-slate-950/90 backdrop-blur-lg">
         <div className="mx-auto flex h-14 max-w-6xl items-center gap-2 px-3 sm:px-4">
-          <button type="button" onClick={goGames} className="flex min-w-0 items-center gap-2 text-base font-extrabold tracking-tight sm:text-lg">
-            <span className="text-2xl">🏀</span>
-            <span className="truncate">NBA <span className="text-orange-500">Analytics</span> Pro</span>
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-lg text-slate-100 hover:bg-slate-800"
+            aria-label="Abrir menú"
+            aria-expanded={drawerOpen}
+          >
+            ☰
           </button>
-          <nav className="ml-auto hidden items-center gap-1 text-sm sm:flex">
-            <button type="button" onClick={goGames} className={`rounded-lg px-3 py-1.5 ${route.kind === "games" || route.kind === "game" || route.kind === "player" ? "bg-orange-500/15 text-orange-400" : "text-slate-300 hover:bg-slate-800"}`}>📅 Partidos</button>
-            <button type="button" onClick={goSettings} className={`rounded-lg px-3 py-1.5 ${route.kind === "settings" ? "bg-orange-500/15 text-orange-400" : "text-slate-300 hover:bg-slate-800"}`}>⚙️ Cuotas</button>
-          </nav>
+
+          <div className="min-w-0 flex-1 text-center">
+            <button type="button" onClick={() => goGames("today")} className="inline-flex max-w-full items-center justify-center gap-2">
+              <span className="truncate text-[15px] font-extrabold tracking-tight sm:text-lg">
+                NBA <span className="text-orange-500">Analytics</span> Pro
+              </span>
+            </button>
+            <div className="truncate text-[10px] font-medium text-slate-500 sm:text-[11px]">{activeSectionLabel}</div>
+          </div>
+
           <button
             type="button"
             onClick={onManualRefresh}
             disabled={refreshing}
-            className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-50 sm:ml-2"
+            aria-label="Actualizar"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-700 bg-slate-900 text-base text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+            title="Actualizar"
           >
-            {refreshing ? "…" : "↻ Actualizar"}
+            <span className={refreshing ? "animate-spin inline-block" : ""}>↻</span>
           </button>
         </div>
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-1 px-3 pb-2 text-[11px] text-slate-500 sm:px-4">
+
+        <div className="mx-auto flex max-w-6xl items-center gap-3 px-3 pb-2 text-[11px] text-slate-500 sm:px-4">
           {isLive ? (
             <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400/90">
               <span className="live-dot h-1.5 w-1.5 rounded-full bg-emerald-400" />
-              En vivo · última actualización {lastUpdate ? clockTime(lastUpdate) : "…"}
+              En vivo · {lastUpdate ? clockTime(lastUpdate) : "…"}
             </span>
           ) : (
             <span>Última actualización {lastUpdate ? clockTime(lastUpdate) : "…"}</span>
           )}
-          <span className="hidden sm:inline">Cuotas: <b className={status?.oddsKeyConfigured ? "text-emerald-400" : "text-amber-400"}>{status?.oddsSource ?? "…"}</b></span>
-          {status?.quota?.remaining && <span className="hidden sm:inline">créditos: {status.quota.remaining}</span>}
+          <span className="ml-auto hidden truncate sm:inline">
+            Cuotas: <b className={status?.oddsKeyConfigured ? "text-emerald-400" : "text-amber-400"}>{status?.oddsSource ?? "…"}</b>
+          </span>
+          <button type="button" onClick={goSettings} className="ml-auto text-slate-400 hover:text-orange-400 sm:ml-0">⚙️</button>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-3 pb-28 pt-4 sm:px-4 sm:pb-10">
         {route.kind === "games" && (
-          <div key={`games-${date}`} className="view-enter">
-            {dateNav}
-            {gamesLoading && !games ? (
-              <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando partidos…</div>
-            ) : gamesError ? (
-              <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {gamesError}</div>
-            ) : liveGroups && liveGroups.live.length + liveGroups.pre.length + liveGroups.post.length === 0 ? (
-              <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-slate-400">No hay partidos NBA programados para esta fecha.</div>
-            ) : liveGroups && (
-              <div className="space-y-5">
-                {([
-                  ["En vivo", liveGroups.live],
-                  ["Por jugar", liveGroups.pre],
-                  ["Finalizados", liveGroups.post],
-                ] as [string, Game[]][]).map(([title, arr]) => arr.length ? (
-                  <section key={title}>
-                    <h2 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">{title} <span className="text-slate-600">({arr.length})</span></h2>
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                      {arr.map((g, i) => (
-                        <div key={g.id} style={{ animationDelay: `${Math.min(i * 35, 210)}ms` }}>
-                          {gameCard(g, flashes, () => goGame(g.id), goPlayer)}
-                        </div>
-                      ))}
-                    </div>
-                  </section>
-                ) : null)}
-              </div>
-            )}
-            <p className="mt-6 text-[11px] text-slate-600">Actualizado {gamesAt ? clockTime(gamesAt) : "…"} · polling automático cada 20 s si hay partidos en vivo.</p>
+          <div key={`section-${section}-${activeDate}-${betsDate}`} className="view-enter">
+            {section === "today" && renderGamesList(games, gamesLoading, gamesError, todayDate, "No hay partidos NBA programados para esta fecha.")}
+            {section === "tomorrow" && renderGamesList(tomorrowGames, gamesLoading && !tomorrowGames, gamesError, tomorrowDate, "No hay partidos NBA programados para mañana.")}
+            {section === "live" && renderLiveSection()}
+            {section === "standings" && renderStandingsSection()}
+            {section === "bets" && renderBetsSection(false)}
+            {section === "leaders" && renderBetsSection(true)}
           </div>
         )}
 
@@ -402,7 +880,7 @@ export default function NbaApp() {
               <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando partido…</div>
             ) : detailError ? (
               <>
-                <button type="button" onClick={goGames} className="text-sm text-slate-400 hover:text-orange-400">← Partidos</button>
+                <button type="button" onClick={() => goGames("today")} className="text-sm text-slate-400 hover:text-orange-400">← Partidos</button>
                 <div className="mt-3 rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {detailError}</div>
               </>
             ) : detail ? (
@@ -414,7 +892,7 @@ export default function NbaApp() {
                 onHideOut={setHideOut}
                 flashes={flashes}
                 onPlayer={goPlayer}
-                onBack={goGames}
+                onBack={() => goGames("today")}
               />
             ) : null}
           </div>
@@ -437,7 +915,7 @@ export default function NbaApp() {
           <div key="settings" className="view-enter space-y-4">
             <div className="flex items-center justify-between">
               <h1 className="text-xl font-extrabold">⚙️ Cuotas y casas de apuestas</h1>
-              <button type="button" onClick={goGames} className="text-sm text-slate-400 hover:text-orange-400">← Partidos</button>
+              <button type="button" onClick={() => goGames("today")} className="text-sm text-slate-400 hover:text-orange-400">← Partidos</button>
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-sm text-slate-300 space-y-2">
               <div><b>Fuente principal:</b> {status?.oddsSource ?? "…"}</div>
@@ -448,8 +926,8 @@ export default function NbaApp() {
             </div>
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-xs leading-relaxed text-slate-400 space-y-2">
               <p><b className="text-slate-200">Comparativa de casas:</b> con <code className="text-orange-300">ODDS_API_KEY</code> se comparan DraftKings, FanDuel, BetMGM, Caesars, Pinnacle y otras casas soportadas por The Odds API. Sin clave, la app usa el respaldo gratuito de ESPN (DraftKings) y nunca falla.</p>
-              <p><b className="text-slate-200">Stake / Raza.do:</b> dentro de cada partido, en la pestaña <i>Apuestas y Props</i>, puedes introducir manualmente la línea y cuota que ves en Stake o Raza.do para compararla con el modelo y las mejores cuotas disponibles. No se usan endpoints falsos ni scrapers.</p>
-              <p><b className="text-slate-200">Todas las recomendaciones</b> están organizadas dentro de su partido (pestaña <i>Apuestas y Props</i>): líneas PTS, REB, AST, 3PM y PRA con probabilidad, cuota, EV y tendencias L5 / L10 / temporada.</p>
+              <p><b className="text-slate-200">Referencia manual:</b> dentro de cada partido, en la pestaña <i>Apuestas y Props</i>, puedes introducir manualmente la línea y cuota que ves en Stake u otra casa para compararla con el modelo y las mejores cuotas disponibles. No se usan endpoints falsos ni scrapers.</p>
+              <p><b className="text-slate-200">Todas las recomendaciones</b> están organizadas dentro de su partido: líneas PTS, REB, AST, 3PM y PRA con probabilidad, cuota, EV y tendencias L5 / L10 / temporada.</p>
             </div>
           </div>
         )}
@@ -460,10 +938,24 @@ export default function NbaApp() {
         </footer>
       </main>
 
-      {/* Navegación inferior móvil (iPhone / Safari) */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-2 border-t border-slate-800 bg-slate-950/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-lg sm:hidden">
-        <button type="button" onClick={goGames} className={`py-3 text-center text-xs font-semibold ${route.kind !== "settings" ? "text-orange-400" : "text-slate-400"}`}>📅 Partidos</button>
-        <button type="button" onClick={goSettings} className={`py-3 text-center text-xs font-semibold ${route.kind === "settings" ? "text-orange-400" : "text-slate-400"}`}>⚙️ Cuotas</button>
+      {/* Mobile bottom quick nav */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-800 bg-slate-950/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur lg:hidden">
+        <div className="mx-auto grid max-w-lg grid-cols-4 gap-1">
+          {([
+            ["today", "Hoy", "📅"],
+            ["tomorrow", "Mañana", "⏭️"],
+            ["bets", "Props", "🎯"],
+            ["live", "En vivo", "🔴"],
+          ] as [Section, string, string][]).map(([id, label, icon]) => {
+            const active = route.kind === "games" && section === id;
+            return (
+              <button key={id} type="button" onClick={() => selectSection(id)} className={`rounded-xl px-2 py-2 text-center ${active ? "bg-orange-500/15 text-orange-300" : "text-slate-400 hover:bg-slate-900"}`}>
+                <div className="text-base leading-none">{icon}</div>
+                <div className="mt-1 text-[10px] font-semibold">{label}</div>
+              </button>
+            );
+          })}
+        </div>
       </nav>
     </div>
   );
