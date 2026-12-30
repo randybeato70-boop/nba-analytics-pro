@@ -24,6 +24,7 @@ import {
   toInput,
 } from "./ui";
 import { selectTopPicks, winProbabilities } from "@/lib/nba/market";
+import { asArray, safeFetchJson } from "./safeFetch";
 import {
   IconMenu,
   IconX,
@@ -105,11 +106,9 @@ function parseRoute(): Route {
 }
 
 async function api<T>(path: string, opts?: RequestInit): Promise<T> {
-  const r = await fetch(path, { cache: "no-store", ...opts });
-  let j: Record<string, unknown> = {};
-  try { j = (await r.json()) as Record<string, unknown>; } catch { /* sin cuerpo */ }
-  if (!r.ok) throw new Error(String(j.error || j.detail || `Error ${r.status}`));
-  return j as T;
+  const res = await safeFetchJson<Record<string, unknown>>(path, opts);
+  if (!res.ok) throw new Error(res.error);
+  return res.data as T;
 }
 
 const TRACKED_PLAYER_STATS = ["min", "pts", "reb", "ast", "stl", "blk", "tov", "fgm", "fga", "tpm", "tpa", "pm"] as const;
@@ -298,10 +297,9 @@ function SideDrawer({
 type StandingRow = { name: string; abbr: string; logo: string; w: number; l: number; pct: number; gb: string; seed: number; streak: string };
 
 async function fetchStandings(): Promise<{ east: StandingRow[]; west: StandingRow[] }> {
-  const res = await fetch("/api/standings", { cache: "no-store" });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
-  const groups = data?.children ?? [];
+  const res = await safeFetchJson<{ children?: unknown[] }>("/api/standings");
+  if (!res.ok) throw new Error(res.error);
+  const groups = asArray<any>(res.data?.children);
   const parseGroup = (g: any): StandingRow[] => {
     const entries = g?.standings?.entries ?? [];
     return entries.map((e: any, i: number) => {
@@ -431,6 +429,12 @@ export default function NbaApp() {
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevScores = useRef<Map<string, { home: number | null; away: number | null }>>(new Map());
   const prevPlayerStats = useRef<Map<string, number | null>>(new Map());
+  const pollerInFlight = useRef(false);
+
+  // Limpieza del temporizador de parpadeos al desmontar (evita setState tras unmount).
+  useEffect(() => () => {
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+  }, []);
 
   const addFlashes = useCallback((keys: string[]) => {
     if (!keys.length) return;
@@ -447,8 +451,10 @@ export default function NbaApp() {
     if (!silent) setGamesLoading(true);
     try {
       const data = await api<GamesPayload>(`/api/games?date=${d}${force ? "&refresh=1" : ""}`);
+      if (!Array.isArray(data?.games)) throw new Error("Respuesta de partidos no válida");
+      const gamesList = asArray<Game>(data.games);
       const changed: string[] = [];
-      for (const g of data.games) {
+      for (const g of gamesList) {
         const prev = prevScores.current.get(g.id);
         if (prev) {
           if (prev.home !== g.home.score) changed.push(`score:${g.id}:home`);
@@ -458,16 +464,16 @@ export default function NbaApp() {
       }
       // games = today's games (used for live badges/section)
       if (d === todayDate) {
-        setGames(data.games);
+        setGames(gamesList);
         setGamesAt(data.updatedAt);
       }
       if (d === tomorrowDate) {
-        setTomorrowGames(data.games);
+        setTomorrowGames(gamesList);
         if (section === "tomorrow") setGamesAt(data.updatedAt);
       }
       setGamesError(null);
       if (silent) addFlashes(changed);
-      return data.games;
+      return gamesList;
     } catch (e) {
       if (!silent) setGamesError(e instanceof Error ? e.message : "Error al cargar partidos");
       return null;
@@ -480,6 +486,7 @@ export default function NbaApp() {
     if (!silent) setDetailLoading(true);
     try {
       const d = await api<GameDetail>(`/api/games/${id}${force ? "?refresh=1" : ""}`);
+      if (!Array.isArray(d?.teams) || !d?.game) throw new Error("Respuesta de partido no válida");
       const changed: string[] = [];
       if (silent) {
         for (const bt of d.teams) {
@@ -531,8 +538,8 @@ export default function NbaApp() {
   const loadBets = useCallback(async (d: string) => {
     setBetsLoading(true);
     try {
-      const data = await api<{ items: Opportunity[] }>(`/api/bets?date=${d}`);
-      setBets(data.items ?? []);
+      const data = await api<{ items?: Opportunity[] }>(`/api/bets?date=${d}`);
+      setBets(asArray<Opportunity>(data?.items));
       setBetsError(null);
     } catch (e) {
       setBetsError(e instanceof Error ? e.message : "Error al cargar apuestas");
@@ -543,6 +550,7 @@ export default function NbaApp() {
     setPicksLoading(true);
     try {
       const data = await api<PickHistoryPayload>(`/api/picks${gameId ? `?gameId=${gameId}` : ""}`);
+      if (!Array.isArray(data?.items) || !data?.stats) throw new Error("Respuesta de historial no válida");
       setPickHistory(data);
       setPicksError(null);
       return data;
@@ -565,15 +573,31 @@ export default function NbaApp() {
   }, []);
 
   useEffect(() => {
-    const id = setInterval(() => { void loadStatus(); }, 120000);
-    queueMicrotask(() => { void loadStatus(); });
-    return () => clearInterval(id);
+    let dead = false;
+    const id = setInterval(() => { if (!document.hidden) void loadStatus(); }, 120000);
+    queueMicrotask(() => { if (!dead) void loadStatus(); });
+    return () => { dead = true; clearInterval(id); };
   }, [loadStatus]);
+
+  // Referencia estable para el polling: evita recrear el intervalo en cada respuesta
+  // (antes cada setGames/setDetail reiniciaba el timer y podía acumular peticiones).
+  const pollState = useRef({
+    route, section, games, detail, todayDate, tomorrowDate,
+    fetchGamesForDate, refreshDetail,
+  });
+  useEffect(() => {
+    pollState.current = {
+      route, section, games, detail, todayDate, tomorrowDate,
+      fetchGamesForDate, refreshDetail,
+    };
+  });
 
   // initial / section data loading
   useEffect(() => {
     if (route.kind !== "games") return;
+    let dead = false;
     queueMicrotask(() => {
+      if (dead) return;
       if (section === "today") { void fetchGamesForDate(todayDate); }
       else if (section === "tomorrow") { void fetchGamesForDate(tomorrowDate); }
       else if (section === "live") { void fetchGamesForDate(todayDate); }
@@ -584,45 +608,62 @@ export default function NbaApp() {
       }
       else if (section === "history") { void loadPickHistory(); }
     });
+    return () => { dead = true; };
   }, [route.kind, section, todayDate, tomorrowDate, betsDate, fetchGamesForDate, loadStandings, loadBets, loadPickHistory, standings]);
 
   // detail / player route loads
   useEffect(() => {
     const kind = route.kind;
     const id = route.kind === "game" || route.kind === "player" ? route.id : "";
+    let dead = false;
     queueMicrotask(() => {
+      if (dead) return;
       if (kind === "game") void refreshDetail(id);
       else if (kind === "player") {
         setPlayerLoading(true); setPlayerError(null);
-        api<PlayerPayload>(`/api/players/${id}`)
-          .then(setPlayer)
-          .catch((e) => setPlayerError(e instanceof Error ? e.message : "Error al cargar jugador"))
-          .finally(() => setPlayerLoading(false));
+        void api<PlayerPayload>(`/api/players/${id}`)
+          .then((p) => {
+            if (!dead && p?.player) setPlayer(p);
+            else if (!dead) setPlayerError("Datos de jugador no disponibles");
+          })
+          .catch((e) => { if (!dead) setPlayerError(e instanceof Error ? e.message : "Error al cargar jugador"); })
+          .finally(() => { if (!dead) setPlayerLoading(false); });
       }
     });
+    return () => { dead = true; };
   }, [route, refreshDetail]);
 
   // Picks pre-partido del partido abierto (para seguimiento en vivo, Fase 5)
   useEffect(() => {
     if (route.kind !== "game") return;
-    queueMicrotask(() => { void loadPickHistory(route.id); });
+    let dead = false;
+    queueMicrotask(() => { if (!dead) void loadPickHistory(route.id); });
+    return () => { dead = true; };
   }, [route, loadPickHistory]);
 
-  // Polling live
+  // Un único intervalo de polling, sin recrearse y con protección contra solapamientos.
   useEffect(() => {
-    const tick = async () => {
-      if (document.hidden) return;
-      const liveInList = games?.some((g) => g.status === "in") ?? false;
-      if (route.kind === "games" && (section === "today" || section === "live") && liveInList) await fetchGamesForDate(todayDate, true);
-      if (route.kind === "game" && (detail?.game.status === "in" || liveInList)) {
-        await refreshDetail(route.id, true);
-      }
-    };
-    const id = setInterval(tick, 20000);
-    return () => clearInterval(id);
-  }, [route, section, games, detail, fetchGamesForDate, refreshDetail, todayDate]);
+    let dead = false;
+    const id = setInterval(() => {
+      if (dead || document.hidden || pollerInFlight.current) return;
+      const s = pollState.current;
+      const liveInList = s.games?.some((g) => g.status === "in") ?? false;
+      const needGames = s.route.kind === "games" && (s.section === "today" || s.section === "live") && liveInList;
+      const needDetail = s.route.kind === "game" && (s.detail?.game.status === "in" || liveInList);
+      if (!needGames && !needDetail) return;
+      pollerInFlight.current = true;
+      void (async () => {
+        try {
+          if (needGames) await s.fetchGamesForDate(s.todayDate, true);
+          if (needDetail && s.route.kind === "game") await s.refreshDetail(s.route.id, true);
+        } catch { /* ya manejado por cada loader */ }
+        finally { pollerInFlight.current = false; }
+      })();
+    }, 20000);
+    return () => { dead = true; clearInterval(id); };
+  }, []);
 
-  const liveGames = useMemo(() => (games ?? []).filter((g) => g.status === "in"), [games]);
+  const liveGames = useMemo(() => asArray<Game>(games).filter((g) => g.status === "in"), [games]);
   const isLive = route.kind === "game" ? detail?.game.status === "in" || liveGames.some((g) => g.id === route.id) : liveGames.length > 0;
   const lastUpdate = route.kind === "game" ? detailAt : gamesAt;
 

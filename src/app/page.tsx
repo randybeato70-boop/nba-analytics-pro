@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import NbaApp from "@/components/nba/NbaApp";
+import ErrorBoundary from "@/components/nba/ErrorBoundary";
 
 export const metadata: Metadata = {
   title: "NBA Analytics Pro",
@@ -17,5 +18,9 @@ export const viewport: Viewport = {
 };
 
 export default function Home() {
-  return <NbaApp />;
+  return (
+    <ErrorBoundary>
+      <NbaApp />
+    </ErrorBoundary>
+  );
 }

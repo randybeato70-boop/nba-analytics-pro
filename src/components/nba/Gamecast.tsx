@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { IconBasketball, IconTrendUp, IconInfo } from "./icons";
 import { TeamLogo, num } from "./ui";
+import { asArray, safeFetchJson } from "./safeFetch";
 
 type Coord = { x: number; y: number };
 
@@ -196,7 +197,7 @@ function parsePlays(data: any): PlayPayload {
   for (const g of Array.isArray(data?.leaders) ? data.leaders : []) {
     const teamId = String(g?.team?.id ?? "");
     const teamAbbr = String(g?.team?.abbreviation ?? "");
-    for (const cat of g?.leaders ?? []) {
+    for (const cat of asArray<any>(g?.leaders)) {
       const top = cat?.leaders?.[0];
       if (!top?.athlete?.id) continue;
       leaders.push({
@@ -411,42 +412,48 @@ export function Gamecast({
 
   useEffect(() => {
     let dead = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    let inFlight = false;
 
     const load = async (silent = false) => {
+      if (dead || inFlight) return;
+      inFlight = true;
       if (!silent) setLoading(true);
       try {
-        const res = await fetch(
+        const res = await safeFetchJson<Record<string, unknown>>(
           `https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=${encodeURIComponent(gameId)}`,
-          { cache: "no-store" },
+          undefined,
+          10000,
         );
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const json = await res.json();
         if (dead) return;
-        setData(parsePlays(json));
-        setError(null);
-      } catch (e) {
-        if (!dead && !silent) setError(e instanceof Error ? e.message : "No se pudo cargar el play-by-play");
+        if (!res.ok) {
+          if (!silent) setError(res.error);
+        } else {
+          setData(parsePlays(res.data));
+          setError(null);
+        }
+      } catch {
+        // safeFetchJson nunca lanza; se mantiene el guardia por robustez.
       } finally {
+        inFlight = false;
         if (!dead && !silent) setLoading(false);
       }
     };
 
     void load(false);
 
-    const schedule = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(async () => {
-        if (dead || document.hidden) { schedule(); return; }
-        await load(true);
-        schedule();
+    // Intervalo fijo de 13 s (nunca se reprograma a 0 ms cuando la pestaña está oculta:
+    // eso provocaba un bucle infinito de timers en Safari/iOS y cerraba la pestaña).
+    if (isLive) {
+      timer = setInterval(() => {
+        if (dead || document.hidden || inFlight) return;
+        void load(true);
       }, 13000);
-    };
-    if (isLive) schedule();
+    }
 
     return () => {
       dead = true;
-      if (timer) clearTimeout(timer);
+      if (timer) clearInterval(timer);
     };
   }, [gameId, isLive]);
 
