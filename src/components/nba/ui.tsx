@@ -1,7 +1,8 @@
 "use client";
 
+import type { ReactNode } from "react";
 import type { Game, Opportunity } from "@/lib/nba/types";
-import { IconChevronDown, IconClock } from "./icons";
+import { IconAlert, IconChevronDown, IconClock, IconInfo } from "./icons";
 
 export const num = (v: number | null | undefined, d = 0) =>
   v === null || v === undefined || Number.isNaN(v) ? "–" : Number(v).toFixed(d);
@@ -228,5 +229,80 @@ export function BetCard({
         </div>
       </details>
     </article>
+  );
+}
+
+/** Sección plegable reutilizable (Fase 3): cabecera clara, contador y chevron sin emojis. */
+export function CollapsibleSection({
+  title,
+  subtitle,
+  count,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  subtitle?: string;
+  count?: number;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <details open={defaultOpen} className="group rounded-2xl border border-slate-800/80 bg-slate-900/50">
+      <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between gap-2 px-3.5 py-3 sm:px-4">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h3 className="truncate text-sm font-semibold text-slate-100">{title}</h3>
+            {count !== undefined && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-slate-300">
+                {count}
+              </span>
+            )}
+          </div>
+          {subtitle && <p className="mt-0.5 truncate text-[11px] text-slate-500">{subtitle}</p>}
+        </div>
+        <IconChevronDown size={16} className="shrink-0 text-slate-500 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="details-body border-t border-slate-800/80 p-3 sm:p-4">{children}</div>
+    </details>
+  );
+}
+
+/** Estado vacío causado por filtros: explica la causa y permite limpiarlos. */
+export function FilterEmpty({
+  title = "No hay líneas con los filtros actuales",
+  reasons,
+  onReset,
+  resetLabel = "Quitar filtros",
+}: {
+  title?: string;
+  reasons: string[];
+  onReset?: () => void;
+  resetLabel?: string;
+}) {
+  return (
+    <div className="flex items-start gap-2 rounded-xl border border-slate-800/80 bg-slate-900/50 p-4 text-xs text-slate-400">
+      <IconInfo size={15} className="mt-0.5 shrink-0 text-slate-400" />
+      <div className="min-w-0 flex-1">
+        <div className="font-medium text-slate-200">{title}</div>
+        <ul className="mt-1 space-y-1">
+          {reasons.map((r, i) => <li key={i}>· {r}</li>)}
+        </ul>
+        {onReset && (
+          <button type="button" onClick={onReset} className="mt-2.5 rounded-lg bg-orange-500/15 px-3 py-1.5 text-[11px] font-semibold text-orange-300 ring-1 ring-orange-500/25 hover:bg-orange-500/20">
+            {resetLabel}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Banner de error consistente y sin emojis. */
+export function ErrorBanner({ message, className = "" }: { message: string; className?: string }) {
+  return (
+    <div className={`flex items-start gap-2 rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300 ${className}`}>
+      <IconAlert size={16} className="mt-0.5 shrink-0 text-red-400" />
+      <span>{message}</span>
+    </div>
   );
 }

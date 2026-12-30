@@ -3,11 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Game, GameDetail, Opportunity } from "@/lib/nba/types";
 import { GameDetailView, type GameTab } from "./GameDetailView";
+import type { PreGamePick } from "./Gamecast";
 import { PlayerView, type PlayerPayload } from "./PlayerView";
 import {
   BetCard,
   clockTime,
+  CollapsibleSection,
+  ErrorBanner,
   etToday,
+  FilterEmpty,
   FlashNum,
   fromInput,
   num,
@@ -37,6 +41,7 @@ import {
   IconAlert,
   IconInfo,
   IconClock,
+  IconHistory,
 } from "./icons";
 
 interface GamesPayload {
@@ -62,7 +67,33 @@ type Route =
   | { kind: "player"; id: string }
   | { kind: "settings" };
 
-type Section = "today" | "tomorrow" | "bets" | "standings" | "leaders" | "live";
+type Section = "today" | "tomorrow" | "bets" | "standings" | "leaders" | "live" | "history";
+
+interface PickHistoryItem extends PreGamePick {
+  gameId: string;
+  gameDate: string;
+  createdAt: string;
+  implied: number | null;
+  edge: number | null;
+  confidence: string | null;
+  actual: number | null;
+  settledAt: string | null;
+}
+interface PickHistoryStats {
+  total: number;
+  settled: number;
+  won: number;
+  lost: number;
+  push: number;
+  pending: number;
+  hitRate: number | null;
+  units: number;
+  roiPct: number | null;
+}
+interface PickHistoryPayload {
+  items: PickHistoryItem[];
+  stats: PickHistoryStats;
+}
 
 function parseRoute(): Route {
   const h = location.hash || "#/";
@@ -207,6 +238,7 @@ function SideDrawer({
     { id: "standings", icon: <IconBarChart size={18} />, label: "Tabla de Posiciones", hint: "Este y Oeste" },
     { id: "leaders", icon: <IconFlame size={18} />, label: "Líderes / Tendencias", hint: "Filtro de alta prob. +90%" },
     { id: "live", icon: <IconLive size={18} />, label: "En Vivo", hint: liveCount > 0 ? `${liveCount} en juego` : "Gamecast rápido" },
+    { id: "history", icon: <IconHistory size={18} />, label: "Historial de Picks", hint: "Ganados, perdidos y % real" },
   ];
   return (
     <>
@@ -390,6 +422,12 @@ export default function NbaApp() {
   const [onlyHighProbPicks, setOnlyHighProbPicks] = useState(false);
   const [onlyValue, setOnlyValue] = useState(false);
 
+  // Fase 5: historial de picks pre-partido y resultados reales
+  const [pickHistory, setPickHistory] = useState<PickHistoryPayload | null>(null);
+  const [picksLoading, setPicksLoading] = useState(false);
+  const [picksError, setPicksError] = useState<string | null>(null);
+  const [historyResFilter, setHistoryResFilter] = useState<"all" | "pending" | "won" | "lost">("all");
+
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const prevScores = useRef<Map<string, { home: number | null; away: number | null }>>(new Map());
   const prevPlayerStats = useRef<Map<string, number | null>>(new Map());
@@ -501,6 +539,19 @@ export default function NbaApp() {
     } finally { setBetsLoading(false); }
   }, []);
 
+  const loadPickHistory = useCallback(async (gameId?: string) => {
+    setPicksLoading(true);
+    try {
+      const data = await api<PickHistoryPayload>(`/api/picks${gameId ? `?gameId=${gameId}` : ""}`);
+      setPickHistory(data);
+      setPicksError(null);
+      return data;
+    } catch (e) {
+      setPicksError(e instanceof Error ? e.message : "Error al cargar historial de picks");
+      return null;
+    } finally { setPicksLoading(false); }
+  }, []);
+
   const navigate = useCallback((hash: string) => {
     window.history.pushState(null, "", hash);
     setRoute(parseRoute());
@@ -522,15 +573,18 @@ export default function NbaApp() {
   // initial / section data loading
   useEffect(() => {
     if (route.kind !== "games") return;
-    if (section === "today") { void fetchGamesForDate(todayDate); }
-    else if (section === "tomorrow") { void fetchGamesForDate(tomorrowDate); }
-    else if (section === "live") { void fetchGamesForDate(todayDate); }
-    else if (section === "standings") { if (!standings) void loadStandings(); void fetchGamesForDate(todayDate, true); }
-    else if (section === "bets" || section === "leaders") {
-      void fetchGamesForDate(todayDate, true);
-      void loadBets(betsDate);
-    }
-  }, [route.kind, section, todayDate, tomorrowDate, betsDate, fetchGamesForDate, loadStandings, loadBets, standings]);
+    queueMicrotask(() => {
+      if (section === "today") { void fetchGamesForDate(todayDate); }
+      else if (section === "tomorrow") { void fetchGamesForDate(tomorrowDate); }
+      else if (section === "live") { void fetchGamesForDate(todayDate); }
+      else if (section === "standings") { if (!standings) void loadStandings(); void fetchGamesForDate(todayDate, true); }
+      else if (section === "bets" || section === "leaders") {
+        void fetchGamesForDate(todayDate, true);
+        void loadBets(betsDate);
+      }
+      else if (section === "history") { void loadPickHistory(); }
+    });
+  }, [route.kind, section, todayDate, tomorrowDate, betsDate, fetchGamesForDate, loadStandings, loadBets, loadPickHistory, standings]);
 
   // detail / player route loads
   useEffect(() => {
@@ -547,6 +601,12 @@ export default function NbaApp() {
       }
     });
   }, [route, refreshDetail]);
+
+  // Picks pre-partido del partido abierto (para seguimiento en vivo, Fase 5)
+  useEffect(() => {
+    if (route.kind !== "game") return;
+    queueMicrotask(() => { void loadPickHistory(route.id); });
+  }, [route, loadPickHistory]);
 
   // Polling live
   useEffect(() => {
@@ -601,6 +661,7 @@ export default function NbaApp() {
     standings: "Tabla de Posiciones",
     leaders: "Líderes / Tendencias",
     live: "En Vivo",
+    history: "Historial de Picks",
   };
 
   // ---------- RENDER SECTIONS ----------
@@ -612,37 +673,39 @@ export default function NbaApp() {
     } : null;
     return (
       <div className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
+        <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-end sm:justify-between">
+          <div className="min-w-0">
             <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">{titleBySection[section]}</h2>
             <p className="text-xs capitalize text-slate-500">{prettyDate(dateStr)}</p>
           </div>
-          {section === "today" && (
-            <div className="flex items-center gap-2">
-              <button type="button" aria-label="Día anterior" onClick={() => { const d = shiftDate(todayDate, -1); setTodayDate(d); setBetsDate(d); }} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800"><IconChevronLeft size={16} /></button>
-              <input
-                type="date"
-                aria-label="Fecha"
-                value={toInput(todayDate)}
-                onChange={(e) => { if (e.target.value) { const d = fromInput(e.target.value); setTodayDate(d); setBetsDate(d); } }}
-                className="rounded-xl border border-slate-700/80 bg-slate-900/80 px-2.5 py-2 text-sm text-slate-100"
-              />
-              <button type="button" aria-label="Día siguiente" onClick={() => { const d = shiftDate(todayDate, 1); setTodayDate(d); setBetsDate(d); }} className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800"><IconChevronRight size={16} /></button>
-              {todayDate !== (status?.today ?? etToday()) && (
-                <button type="button" onClick={() => { const d = status?.today ?? etToday(); setTodayDate(d); setBetsDate(d); }} className="rounded-xl bg-orange-500 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-orange-400">Hoy</button>
-              )}
-            </div>
-          )}
-          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300">
-            <input type="checkbox" checked={onlyHighProbPicks} onChange={(e) => setOnlyHighProbPicks(e.target.checked)} className="accent-orange-500" />
-            Solo alta prob. (≥90%)
-          </label>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {section === "today" && (
+              <div className="flex min-w-0 items-center gap-2">
+                <button type="button" aria-label="Día anterior" onClick={() => { const d = shiftDate(todayDate, -1); setTodayDate(d); setBetsDate(d); }} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800"><IconChevronLeft size={16} /></button>
+                <input
+                  type="date"
+                  aria-label="Fecha"
+                  value={toInput(todayDate)}
+                  onChange={(e) => { if (e.target.value) { const d = fromInput(e.target.value); setTodayDate(d); setBetsDate(d); } }}
+                  className="min-w-0 rounded-xl border border-slate-700/80 bg-slate-900/80 px-2 py-2 text-sm text-slate-100"
+                />
+                <button type="button" aria-label="Día siguiente" onClick={() => { const d = shiftDate(todayDate, 1); setTodayDate(d); setBetsDate(d); }} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-700/80 bg-slate-900/80 text-slate-200 hover:bg-slate-800"><IconChevronRight size={16} /></button>
+                {todayDate !== (status?.today ?? etToday()) && (
+                  <button type="button" onClick={() => { const d = status?.today ?? etToday(); setTodayDate(d); setBetsDate(d); }} className="shrink-0 rounded-xl bg-orange-500 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-orange-400">Hoy</button>
+                )}
+              </div>
+            )}
+            <label className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2 text-[11px] text-slate-300 sm:w-auto">
+              <input type="checkbox" checked={onlyHighProbPicks} onChange={(e) => setOnlyHighProbPicks(e.target.checked)} className="accent-orange-500" />
+              Solo alta prob. (≥90%)
+            </label>
+          </div>
         </div>
 
         {loading && !list ? (
           <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando partidos…</div>
         ) : error ? (
-          <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {error}</div>
+          <ErrorBanner message={error} />
         ) : groups && groups.live.length + groups.pre.length + groups.post.length === 0 ? (
           <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-8 text-center text-slate-400">{emptyMsg}</div>
         ) : groups && (
@@ -723,7 +786,7 @@ export default function NbaApp() {
       {standingsLoading && !standings ? (
         <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando tabla…</div>
       ) : standingsError ? (
-        <div className="rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {standingsError}</div>
+        <ErrorBanner message={standingsError} />
       ) : standings ? (
         <div className="grid gap-4 xl:grid-cols-2">
           <StandingsTable title="Este" rows={standings.east} />
@@ -734,14 +797,16 @@ export default function NbaApp() {
   );
 
   const renderBetsSection = (leadersMode: boolean) => {
-    const source = (bets ?? []).filter((o) => {
+    // Fase 3: ocultar mercados sin cuota real; las referencias no cuentan como apuestas.
+    const realOdds = (o: Opportunity) => o.hasRealOdds && o.odds !== null && o.odds > 1;
+    const allReal = (bets ?? []).filter(realOdds);
+    const source = allReal.filter((o) => {
       if (onlyHighProb && o.probability < 90) return false;
       if (onlyValue && !o.value) return false;
       if (betCat === "game") return o.kind !== "prop";
       return o.kind === "prop" && o.stat === betCat;
     });
 
-    // group by matchup then by player (for props) or just by matchup
     const byMatchup = new Map<string, Opportunity[]>();
     for (const o of source) {
       const k = o.matchup || o.gameId;
@@ -765,25 +830,27 @@ export default function NbaApp() {
       { key: "pra", label: "PRA" },
       { key: "game", label: "Partido" },
     ];
+    const resetFilters = () => { setOnlyHighProb(false); setOnlyValue(false); };
+    const catLabel = cats.find((c) => c.key === betCat)?.label ?? betCat.toUpperCase();
 
     return (
       <div className="space-y-4">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
+        <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-end sm:justify-between">
+          <div className="min-w-0">
             <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">{leadersMode ? "Líderes / Tendencias" : "Apuestas y Props"}</h2>
             <p className="text-xs text-slate-500">
-              {leadersMode ? "Jugadores/mercados con alta probabilidad (+90%) y tendencias destacadas." : "Agrupadas por partido, con filtros por categoría."}
+              {leadersMode ? "Jugadores/mercados con alta probabilidad (+90%) y tendencias destacadas." : "Secciones plegables por partido · solo líneas con cuota real."}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <input
               type="date"
               aria-label="Fecha"
               value={toInput(betsDate)}
               onChange={(e) => { if (e.target.value) setBetsDate(fromInput(e.target.value)); }}
-              className="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100"
+              className="min-w-0 rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-sm text-slate-100"
             />
-            <button type="button" onClick={() => void loadBets(betsDate)} className="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">Cargar</button>
+            <button type="button" onClick={() => void loadBets(betsDate)} className="shrink-0 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm hover:bg-slate-800">Cargar</button>
           </div>
         </div>
 
@@ -798,56 +865,49 @@ export default function NbaApp() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs text-slate-300">
-              <input type="checkbox" checked={onlyHighProb} onChange={(e) => setOnlyHighProb(e.target.checked)} className="accent-emerald-500" />
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={onlyHighProb} onChange={(e) => setOnlyHighProb(e.target.checked)} className="accent-orange-500" />
               Alta prob. +90%
             </label>
-            <label className="flex items-center gap-2 text-xs text-slate-300">
-              <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
+            <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+              <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-orange-500" />
               Solo valor (EV+)
             </label>
-            <span className="ml-auto text-[11px] text-slate-500">{source.length} líneas</span>
+            {(onlyHighProb || onlyValue) && (
+              <button type="button" onClick={resetFilters} className="text-[11px] font-semibold text-orange-400 hover:underline">Quitar filtros</button>
+            )}
+            <span className="ml-auto text-[11px] text-slate-500">{source.length} líneas con cuota real</span>
           </div>
         </div>
 
         {betsLoading && !bets ? (
           <div className="py-16 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando apuestas…</div>
         ) : betsError ? (
-          <div className="rounded-xl border border-red-900/60 bg-red-950/30 p-4 text-sm text-red-200">
-            <div className="flex items-start gap-2"><IconAlert size={16} className="mt-0.5 shrink-0 text-red-300" /><div><div className="font-medium">No se pudieron cargar las apuestas</div><div className="mt-1 text-red-200/80">{betsError}</div></div></div>
-          </div>
+          <ErrorBanner message={`No se pudieron cargar las apuestas: ${betsError}`} />
         ) : matchups.length === 0 ? (
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-6 text-sm text-slate-300">
-            <div className="flex items-start gap-2">
-              <IconInfo size={16} className="mt-0.5 shrink-0 text-slate-400" />
-              <div>
-                <div className="font-medium text-slate-200">No hay líneas para mostrar</div>
-                <div className="mt-1 text-slate-400">
-                  {(() => {
-                    const total = (bets ?? []).length;
-                    const selectedDateGames = (games ?? []);
-                    const reasons: string[] = [];
-                    if (betsError) reasons.push(`Error de API: ${betsError}`);
-                    if (total === 0) {
-                      if (selectedDateGames.length === 0) reasons.push("No hay juegos cargados para la fecha seleccionada.");
-                      reasons.push("No se generaron recomendaciones para esta fecha (puede no haber partidos por jugar, faltar cuotas de la API/ESPN, o no haber datos de jugadores suficientes).");
-                      if (!status?.oddsKeyConfigured) reasons.push("ODDS_API_KEY no está configurada: se usa respaldo ESPN y modo de referencia para props.");
-                    } else {
-                      reasons.push(`Hay ${total} líneas disponibles, pero los filtros actuales las ocultan.`);
-                      if (onlyHighProb) reasons.push("El filtro “Alta prob. +90%” está activo.");
-                      if (onlyValue) reasons.push("El filtro “Solo valor (EV+)” está activo.");
-                      reasons.push(`Categoría seleccionada: ${betCat.toUpperCase()}.`);
-                    }
-                    return reasons.join(" ");
-                  })()}
-                </div>
-              </div>
-            </div>
-          </div>
+          <FilterEmpty
+            title="No hay líneas reales para mostrar"
+            reasons={[
+              ...(betsError ? [`Error de API: ${betsError}`] : []),
+              ...((bets ?? []).length === 0
+                ? [
+                    ...((games ?? []).length === 0 ? ["No hay juegos cargados para la fecha seleccionada."] : []),
+                    !status?.oddsKeyConfigured
+                      ? "ODDS_API_KEY no está configurada: ESPN aporta cuotas de partido (ML/Spread/Total), pero no cuotas de props; no se inventan líneas ni porcentajes."
+                      : "No se generaron líneas con cuota real para esta fecha (puede no haber partidos por jugar o mercados aún sin publicar).",
+                  ]
+                : [
+                    `Hay ${(bets ?? []).length} líneas sin cuota real o filtradas: solo se muestran mercados con cuota verificable.`,
+                    `Categoría seleccionada: ${catLabel}.`,
+                    ...(onlyHighProb ? ["El filtro «Alta prob. +90%» está activo."] : []),
+                    ...(onlyValue ? ["El filtro «Solo valor (EV+)» está activo."] : []),
+                  ]),
+            ]}
+            onReset={onlyHighProb || onlyValue ? resetFilters : undefined}
+          />
         ) : (
-          <div className="space-y-4">
-            {matchups.map((m) => {
-              // group by player inside matchup for props
+          <div className="space-y-3">
+            {matchups.map((m, idx) => {
               const byPlayer = new Map<string, Opportunity[]>();
               for (const o of m.items) {
                 const k = o.kind === "prop" ? (o.playerId ?? o.player ?? o.id) : `__game__${o.id}`;
@@ -864,18 +924,18 @@ export default function NbaApp() {
               })).sort((a, b) => (b.items[0]?.probability ?? 0) - (a.items[0]?.probability ?? 0));
 
               return (
-                <section key={m.key} className="rounded-2xl border border-slate-800 bg-slate-900/50 p-3 sm:p-4">
-                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-extrabold text-slate-100">{m.matchup}</h3>
-                      <p className="text-[11px] text-slate-500">{m.startTime ? new Date(m.startTime).toLocaleString("es") : ""}</p>
-                    </div>
-                    {m.gameId && (
-                      <button type="button" onClick={() => goGame(m.gameId)} className="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-orange-500/50 hover:text-orange-300">
-                        Ver partido →
-                      </button>
-                    )}
-                  </div>
+                <CollapsibleSection
+                  key={m.key}
+                  title={m.matchup}
+                  subtitle={m.startTime ? new Date(m.startTime).toLocaleString("es") : undefined}
+                  count={m.items.length}
+                  defaultOpen={idx < 2}
+                >
+                  {m.gameId && (
+                    <button type="button" onClick={() => goGame(m.gameId)} className="mb-3 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:border-orange-500/50 hover:text-orange-300">
+                      Ver partido →
+                    </button>
+                  )}
                   <div className="grid gap-3 md:grid-cols-2">
                     {playerGroups.map((pg) => (
                       <div key={pg.key} className="space-y-2">
@@ -891,12 +951,124 @@ export default function NbaApp() {
                       </div>
                     ))}
                   </div>
-                </section>
+                </CollapsibleSection>
               );
             })}
           </div>
         )}
-        <p className="text-[11px] text-slate-600">Las líneas se agrupan por partido. Filtra por categoría (Puntos, Asistencias, Rebotes, Triples, PRA) y por probabilidad +90%.</p>
+        <p className="text-[11px] text-slate-600">Solo se listan mercados con cuota real verificable (cacheados para proteger la cuota de la API). Las líneas sin cuota se agrupan como referencia dentro de cada partido.</p>
+      </div>
+    );
+  };
+
+  const renderHistorySection = () => {
+    const st = pickHistory?.stats;
+    const items = pickHistory?.items ?? [];
+    const resFilter = historyResFilter;
+    const setResFilter = setHistoryResFilter;
+    const shown = items.filter((p) => resFilter === "all" || p.result === resFilter);
+    const byDate = new Map<string, PickHistoryItem[]>();
+    for (const p of shown) {
+      const arr = byDate.get(p.gameDate) ?? [];
+      arr.push(p);
+      byDate.set(p.gameDate, arr);
+    }
+    const badge: Record<string, string> = {
+      won: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
+      lost: "bg-red-500/15 text-red-300 ring-red-500/30",
+      push: "bg-slate-700/60 text-slate-300 ring-slate-600",
+      pending: "bg-amber-500/15 text-amber-300 ring-amber-500/30",
+    };
+    const label: Record<string, string> = { won: "GANADO", lost: "PERDIDO", push: "EMPATE", pending: "PENDIENTE" };
+
+    return (
+      <div className="space-y-4">
+        <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-end sm:justify-between">
+          <div className="min-w-0">
+            <h2 className="text-lg font-extrabold text-slate-100 sm:text-xl">Historial de Picks</h2>
+            <p className="text-xs text-slate-500">Picks pre-partido guardados con cuota real · resultados y % de aciertos calculados con marcadores/box score finales de ESPN.</p>
+          </div>
+          <button type="button" onClick={() => void loadPickHistory()} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800">
+            <IconRefresh size={14} className={picksLoading ? "animate-spin" : ""} /> Actualizar
+          </button>
+        </div>
+
+        {picksError ? (
+          <ErrorBanner message={`No se pudo cargar el historial: ${picksError}`} />
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+              {([
+                ["Picks", st?.total ?? 0, "text-slate-100"],
+                ["Ganados", st?.won ?? 0, "text-emerald-400"],
+                ["Perdidos", st?.lost ?? 0, "text-red-400"],
+                ["Pendientes", st?.pending ?? 0, "text-amber-300"],
+                ["% aciertos", st?.hitRate === null || st?.hitRate === undefined ? "—" : `${num(st.hitRate, 1)}%`, "text-orange-300"],
+                ["Unidades", st ? `${sign(st.units)} u.` : "—", (st?.units ?? 0) >= 0 ? "text-emerald-400" : "text-red-400"],
+              ] as [string, string | number, string][]).map(([l, v, c]) => (
+                <div key={l} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3">
+                  <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">{l}</div>
+                  <div className={`mt-1 text-lg font-extrabold tabular-nums ${c}`}>{v}</div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-slate-600">
+              {st?.hitRate === null || st?.hitRate === undefined
+                ? "Sin picks resueltos todavía: el porcentaje real se calcula únicamente con resultados finales verificados (no se estima ni se inventa)."
+                : `${st.settled} picks resueltos (ganados + perdidos, sin empates) · ROI ${st.roiPct === null ? "—" : `${sign(st.roiPct)}%`} a cuota decimal.`}
+            </p>
+
+            <div className="scroll-x no-scrollbar -mx-1 px-1">
+              <div className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
+                {([
+                  ["all", "Todos"], ["pending", "Pendientes"], ["won", "Ganados"], ["lost", "Perdidos"],
+                ] as const).map(([k, l]) => (
+                  <button key={k} type="button" onClick={() => setResFilter(k)} className={`min-w-[84px] flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold ${resFilter === k ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"}`}>
+                    {l}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {picksLoading && !pickHistory ? (
+              <div className="py-12 text-center text-slate-400"><div className="mx-auto mb-3 h-8 w-8 animate-spin rounded-full border-2 border-slate-700 border-t-orange-500" />Cargando historial…</div>
+            ) : shown.length === 0 ? (
+              <FilterEmpty
+                title={items.length === 0 ? "Aún no hay picks guardados" : `No hay picks ${label[resFilter]?.toLowerCase() ?? ""}`}
+                reasons={items.length === 0
+                  ? [
+                      "Los picks se guardan automáticamente antes de cada partido cuando existen cuotas reales con ventaja esperada positiva (EV > 0).",
+                      !status?.oddsKeyConfigured
+                        ? "Sin ODDS_API_KEY, ESPN aporta cuotas de partido (ML/Spread/Total); las props quedan en modo referencia y no generan picks."
+                        : "Vuelve cuando haya partidos por jugar con cuotas disponibles.",
+                    ]
+                  : ["Prueba con otro filtro de resultado para ver el resto del historial."]}
+                onReset={resFilter !== "all" ? () => setResFilter("all") : undefined}
+                resetLabel="Ver todos"
+              />
+            ) : (
+              <div className="space-y-3">
+                {[...byDate.entries()].map(([date, rows]) => (
+                  <CollapsibleSection key={date} title={prettyDate(date)} count={rows.length} defaultOpen>
+                    <div className="space-y-2">
+                      {rows.map((p) => (
+                        <div key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2 text-xs">
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ring-1 ${badge[p.result] ?? badge.pending}`}>{label[p.result] ?? "PENDIENTE"}</span>
+                          <span className="min-w-0 flex-1 text-slate-200"><b className="text-slate-400">{p.gameDate}</b> · {p.pick}</span>
+                          <span className="tabular-nums text-slate-400">cuota {num(p.odds, 2)} · est. {num(p.probability, 1)}%</span>
+                          {p.actual !== null && <span className="tabular-nums text-slate-300">real: {num(p.actual, 1)}</span>}
+                          {p.gameId && (
+                            <button type="button" onClick={() => goGame(p.gameId)} className="text-[11px] font-semibold text-orange-400 hover:underline">Partido →</button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </CollapsibleSection>
+                ))}
+              </div>
+            )}
+          </>
+        )}
       </div>
     );
   };
@@ -970,6 +1142,7 @@ export default function NbaApp() {
             {section === "standings" && renderStandingsSection()}
             {section === "bets" && renderBetsSection(false)}
             {section === "leaders" && renderBetsSection(true)}
+            {section === "history" && renderHistorySection()}
           </div>
         )}
 
@@ -980,7 +1153,7 @@ export default function NbaApp() {
             ) : detailError ? (
               <>
                 <button type="button" onClick={() => goGames("today")} className="text-sm text-slate-400 hover:text-orange-400">← Partidos</button>
-                <div className="mt-3 rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {detailError}</div>
+                <ErrorBanner message={detailError} className="mt-3" />
               </>
             ) : detail ? (
               <GameDetailView
@@ -992,6 +1165,7 @@ export default function NbaApp() {
                 flashes={flashes}
                 onPlayer={goPlayer}
                 onBack={() => goGames("today")}
+                preGamePicks={pickHistory?.items ?? []}
               />
             ) : null}
           </div>
@@ -1004,7 +1178,7 @@ export default function NbaApp() {
             ) : playerError ? (
               <>
                 <button type="button" onClick={() => history.back()} className="text-sm text-slate-400 hover:text-orange-400">← Volver</button>
-                <div className="mt-3 rounded-xl border border-red-900/60 bg-red-950/40 p-4 text-sm text-red-300">⚠️ {playerError}</div>
+                <ErrorBanner message={playerError} className="mt-3" />
               </>
             ) : player ? <PlayerView d={player} onBack={() => history.back()} /> : null}
           </div>
@@ -1026,7 +1200,8 @@ export default function NbaApp() {
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-xs leading-relaxed text-slate-400 space-y-2">
               <p><b className="text-slate-200">Comparativa de casas:</b> con <code className="text-orange-300">ODDS_API_KEY</code> se comparan DraftKings, FanDuel, BetMGM, Caesars, Pinnacle y otras casas soportadas por The Odds API. Sin clave, la app usa el respaldo gratuito de ESPN (DraftKings) y nunca falla.</p>
               <p><b className="text-slate-200">Referencia manual:</b> dentro de cada partido, en la pestaña <i>Apuestas y Props</i>, puedes introducir manualmente la línea y cuota que ves en Stake u otra casa para compararla con el modelo y las mejores cuotas disponibles. No se usan endpoints falsos ni scrapers.</p>
-              <p><b className="text-slate-200">Todas las recomendaciones</b> están organizadas dentro de su partido: líneas PTS, REB, AST, 3PM y PRA con probabilidad, cuota, EV y tendencias L5 / L10 / temporada.</p>
+              <p><b className="text-slate-200">Todas las recomendaciones</b> están organizadas dentro de su partido: líneas PTS, REB, AST, 3PM y PRA con probabilidad, cuota, EV y tendencias L5 / L10 / temporada. Los mercados sin cuota real se ocultan o se muestran solo como referencia informativa.</p>
+              <p><b className="text-slate-200">Historial de Picks:</b> los picks pre-partido con cuota real y EV &gt; 0 se guardan para calcular ganados, perdidos y % real de aciertos con resultados finales verificados de ESPN.</p>
             </div>
           </div>
         )}
@@ -1046,11 +1221,11 @@ export default function NbaApp() {
       <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-800/80 bg-slate-950/95 px-2 pb-[max(env(safe-area-inset-bottom),8px)] pt-2 backdrop-blur lg:hidden">
         <div className="mx-auto grid max-w-lg grid-cols-4 gap-1">
           {([
-            ["today", "Hoy", <IconCalendar size={18} />],
-            ["tomorrow", "Mañana", <IconCalendarNext size={18} />],
-            ["bets", "Props", <IconTarget size={18} />],
-            ["live", "En vivo", <IconLive size={18} />],
-          ] as [Section, string, React.ReactNode][]).map(([id, label, icon]) => {
+            { id: "today" as const, label: "Hoy", icon: <IconCalendar size={18} /> },
+            { id: "bets" as const, label: "Props", icon: <IconTarget size={18} /> },
+            { id: "history" as const, label: "Historial", icon: <IconHistory size={18} /> },
+            { id: "live" as const, label: "En vivo", icon: <IconLive size={18} /> },
+          ]).map(({ id, label, icon }) => {
             const active = route.kind === "games" && section === id;
             return (
               <button key={id} type="button" onClick={() => selectSection(id)} className={`rounded-xl px-2 py-2 text-center transition ${active ? "bg-orange-500/10 text-orange-300" : "text-slate-400 hover:bg-slate-900"}`}>

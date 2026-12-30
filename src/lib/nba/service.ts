@@ -41,6 +41,7 @@ import {
   propsEnabled,
   type PropLine,
 } from "./odds";
+import { recordPicks } from "./picks";
 import { mean, normName, round, trendFromAverages } from "./stats";
 import type {
   BoxScore,
@@ -324,7 +325,7 @@ async function gameMarketOpportunities(g: Game, league: League): Promise<Opportu
   const mlOpp = makeOpp(
     {
       id: `${g.id}:ml`, kind: "moneyline", market: "Ganador (Moneyline)", pick: `${side.name} gana`,
-      line: null, book: win?.book ?? book, ...common,
+      line: null, book: win?.book ?? book, teamSide: homeFav ? "home" : "away", ...common,
       marketProbability: win ? (homeFav ? win.home : win.away) : null,
       facts: teamFacts,
       explanation: "",
@@ -358,7 +359,8 @@ async function gameMarketOpportunities(g: Game, league: League): Promise<Opportu
     const opp2 = makeOpp(
       {
         id: `${g.id}:spread`, kind: "spread", market: "Hándicap (Spread)",
-        pick: `${team.abbr} ${line > 0 ? "+" : ""}${line}`, line, book: priceBook, ...common,
+        pick: `${team.abbr} ${line > 0 ? "+" : ""}${line}`, line, book: priceBook,
+        teamSide: homeSide ? "home" : "away", ...common,
         marketProbability: marketP,
         facts: teamFacts,
         explanation: "",
@@ -541,7 +543,10 @@ export async function getBets(date: string, force = false): Promise<BetsPayload>
       const items: Opportunity[] = [];
       for (const g of pre) {
         try {
-          items.push(...(await gameBets(g, league)));
+          const gItems = await gameBets(g, league);
+          items.push(...gItems);
+          // Fase 5: guarda picks pre-partido con cuota real y EV > 0 para historial y seguimiento en vivo.
+          await recordPicks(g, gItems);
         } catch (e) {
           console.error("[bets] error en", g.id, e);
         }
@@ -573,6 +578,7 @@ export async function getGameBets(gameId: string, date?: string, force = false):
       const league = await getLeague();
       try {
         const items = await gameBets(g, league);
+        await recordPicks(g, items);
         return items.sort((a, b) => b.probability - a.probability);
       } catch (e) {
         console.error("[bets] error en", g.id, e);

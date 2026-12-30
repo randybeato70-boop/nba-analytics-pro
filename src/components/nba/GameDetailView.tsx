@@ -10,9 +10,9 @@ import type {
   PlayerLine,
 } from "@/lib/nba/types";
 import { selectTopPicks, winProbabilities } from "@/lib/nba/market";
-import { BetCard, FlashNum, TeamLogo, num, pct, sign, StatusBadge, localTime } from "./ui";
-import { Gamecast } from "./Gamecast";
-import { IconArrowLeft, IconExternalLink, IconAlert, IconInfo } from "./icons";
+import { BetCard, CollapsibleSection, FilterEmpty, FlashNum, TeamLogo, num, pct, sign, StatusBadge, localTime } from "./ui";
+import { Gamecast, type PreGamePick } from "./Gamecast";
+import { IconArrowLeft, IconInfo } from "./icons";
 
 export type GameTab = "away" | "home" | "bets" | "live";
 
@@ -404,8 +404,11 @@ const PROP_CATS: { key: PropCat; label: string }[] = [
 ];
 
 function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) => void }) {
-  const gameBets = d.bets.filter((b) => b.kind !== "prop");
-  const props = d.bets.filter((b) => b.kind === "prop");
+  // Fase 3: solo mercados con cuota real; las referencias sin cuota nunca generan apuestas.
+  const real = (o: Opportunity) => o.hasRealOdds && o.odds !== null && o.odds > 1;
+  const gameBets = d.bets.filter((b) => b.kind !== "prop" && real(b));
+  const props = d.bets.filter((b) => b.kind === "prop" && real(b));
+  const refProps = d.bets.filter((b) => b.kind === "prop" && !real(b));
   const away = d.teams.find((t) => t.homeAway === "away");
   const home = d.teams.find((t) => t.homeAway === "home");
   const [onlyValue, setOnlyValue] = useState(false);
@@ -413,7 +416,6 @@ function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) =>
   const [cat, setCat] = useState<PropCat>("pts");
   const visible = (arr: Opportunity[]) => arr.filter((b) => (!onlyValue || b.value) && (!highProb || b.probability >= 90));
 
-  // availability by player id (hide Out/Doubtful by default in prop lists)
   const statusById = new Map<string, string | undefined>();
   for (const bt of d.teams) for (const p of bt.players) statusById.set(p.id, p.availability ?? (p.dnp ? "dnp" : undefined));
   const isOutish = (id?: string) => {
@@ -421,7 +423,8 @@ function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) =>
     return s === "out" || s === "doubtful" || s === "dnp";
   };
 
-  const catProps = visible(props.filter((p) => p.stat === cat && !isOutish(p.playerId)));
+  const activeProps = props.filter((p) => !isOutish(p.playerId));
+  const catProps = visible(activeProps.filter((p) => p.stat === cat));
 
   const grouped = (side: "away" | "home") => {
     const list = catProps.filter((p) => p.teamSide === side);
@@ -439,112 +442,179 @@ function BetsSection({ d, onPlayer }: { d: GameDetail; onPlayer: (id: string) =>
 
   const awayGroups = grouped("away");
   const homeGroups = grouped("home");
-  const otherProps = visible(props.filter((p) => p.stat === cat && !p.teamSide && !isOutish(p.playerId)));
+  const otherProps = catProps.filter((p) => !p.teamSide);
+  const visGameBets = visible(gameBets);
+  const filterReasons = [
+    ...(highProb ? ["Filtro «Alta prob. +90%» activo: solo líneas con probabilidad estimada ≥ 90%."] : []),
+    ...(onlyValue ? ["Filtro «Solo valor (EV+)» activo: se ocultan líneas sin ventaja esperada positiva."] : []),
+    "También se ocultan los jugadores reportados como Out / Doubtful.",
+  ];
+  const resetFilters = () => { setHighProb(false); setOnlyValue(false); };
 
   return (
     <div className="tab-enter space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2.5">
-        <div className="text-xs text-slate-400">
-          <b className="text-slate-200">{d.bets.length}</b> recomendaciones de este partido ·
-          líneas PTS, REB, AST, 3PM y PRA · tendencias L5 / L10 / temporada
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={highProb} onChange={(e) => setHighProb(e.target.checked)} className="accent-emerald-500" />
-            Alta prob. +90%
-          </label>
-          <label className="flex items-center gap-2 text-xs text-slate-300">
-            <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-emerald-500" />
-            Solo valor (EV+)
-          </label>
-        </div>
+      <div className="rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2.5 text-xs text-slate-400">
+        <b className="text-slate-200">{gameBets.length + props.length}</b> líneas con cuota real ·
+        solo se muestran mercados con datos verificables · tendencias L5 / L10 / temporada
       </div>
 
-      {d.bets.length === 0 && (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-5 text-sm text-slate-300">
-          <div className="flex items-start gap-2">
-            <IconInfo size={16} className="mt-0.5 shrink-0 text-slate-400" />
-            <div>
-              <div className="font-medium text-slate-200">Sin recomendaciones para este partido</div>
-              <div className="mt-1 text-slate-400">
-                {d.game.status !== "pre"
-                  ? "Las recomendaciones automáticas se generan antes del inicio del partido. Durante o después del juego se ocultan para no mezclar picks previos con resultados en vivo."
-                  : "No se generaron líneas para este partido. Puede deberse a falta de cuotas disponibles (ESPN/Odds API), datos insuficientes de jugadores o que el mercado aún no esté publicado."}
-              </div>
-            </div>
-          </div>
-        </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2">
+        <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Filtros</span>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+          <input type="checkbox" checked={highProb} onChange={(e) => setHighProb(e.target.checked)} className="accent-orange-500" />
+          Alta prob. +90%
+        </label>
+        <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+          <input type="checkbox" checked={onlyValue} onChange={(e) => setOnlyValue(e.target.checked)} className="accent-orange-500" />
+          Solo valor (EV+)
+        </label>
+        {(highProb || onlyValue) && (
+          <button type="button" onClick={resetFilters} className="text-[11px] font-semibold text-orange-400 hover:underline">
+            Quitar filtros
+          </button>
+        )}
+      </div>
+
+      {gameBets.length + props.length === 0 && (
+        <FilterEmpty
+          title="Sin mercados con cuota real para este partido"
+          reasons={[
+            d.game.status !== "pre"
+              ? "Las recomendaciones automáticas solo se generan antes del inicio del partido."
+              : "ESPN publica cuotas de partido (ML / Spread / Total), pero las cuotas de props requieren configurar ODDS_API_KEY.",
+            "No se inventan cuotas ni porcentajes para mercados sin datos reales.",
+          ]}
+        />
       )}
 
-      {gameBets.length > 0 && (
-        <section>
-          <h3 className="mb-2 text-sm font-bold uppercase tracking-wider text-slate-400">Mercados del partido</h3>
-          <div className="grid gap-3 md:grid-cols-2">{visible(gameBets).map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
-        </section>
-      )}
+      {/* Fase 3: secciones plegables por mercado */}
+      <CollapsibleSection
+        title="Mercados del partido"
+        subtitle="Ganador · Hándicap · Total (cuotas reales)"
+        count={visGameBets.length}
+        defaultOpen={gameBets.length > 0}
+      >
+        {visGameBets.length > 0 ? (
+          <div className="grid gap-3 md:grid-cols-2">{visGameBets.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
+        ) : gameBets.length > 0 ? (
+          <FilterEmpty title="Sin mercados del partido con los filtros actuales" reasons={filterReasons} onReset={resetFilters} />
+        ) : (
+          <p className="text-xs text-slate-500">No hay cuotas reales de partido disponibles; este bloque permanece oculto sin generar líneas inventadas.</p>
+        )}
+      </CollapsibleSection>
 
-      <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-400">Props por jugador (agrupadas por partido)</h3>
-          <span className="text-[11px] text-slate-500">Oculta Out/Doubtful por defecto</span>
-        </div>
-        <div className="scroll-x no-scrollbar -mx-1 px-1">
-          <div className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
-            {PROP_CATS.map((c) => {
-              const n = visible(props.filter((p) => p.stat === c.key && !isOutish(p.playerId))).length;
-              return (
-                <button
-                  key={c.key}
-                  type="button"
-                  onClick={() => setCat(c.key)}
-                  className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold ${cat === c.key ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"}`}
-                >
-                  {c.label} <span className={cat === c.key ? "text-slate-900/70" : "text-slate-500"}>({n})</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {([["away", away, awayGroups], ["home", home, homeGroups]] as const).map(([side, team, groups]) => (
-          <div key={side} className="rounded-xl border border-slate-800 bg-slate-900/50 p-3">
-            <div className="mb-2 flex items-center gap-2 text-sm font-bold text-slate-200">
-              {team?.team.logo && <TeamLogo src={team.team.logo} size={22} />}
-              <span>{side === "away" ? "Visitante" : "Local"} · {team?.team.abbr ?? ""}</span>
-              <span className="text-xs font-normal text-slate-500">({groups.length} jugadores)</span>
-            </div>
-            {groups.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
-                No hay props activas para esta categoría en este equipo.
+      <CollapsibleSection
+        title="Props por jugador"
+        subtitle="Puntos · Asistencias · Rebotes · Triples · PRA (cuotas reales)"
+        count={catProps.length}
+        defaultOpen={props.length > 0}
+      >
+        {props.length > 0 ? (
+          <div className="space-y-3">
+            <div className="scroll-x no-scrollbar -mx-1 px-1">
+              <div className="inline-flex min-w-full gap-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-1">
+                {PROP_CATS.map((c) => {
+                  const n = visible(activeProps.filter((p) => p.stat === c.key)).length;
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() => setCat(c.key)}
+                      className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-xs font-bold ${cat === c.key ? "bg-orange-500 text-slate-950" : "text-slate-300 hover:bg-slate-800"}`}
+                    >
+                      {c.label} <span className={cat === c.key ? "text-slate-900/70" : "text-slate-500"}>({n})</span>
+                    </button>
+                  );
+                })}
               </div>
+            </div>
+
+            {catProps.length === 0 && activeProps.length > 0 ? (
+              <FilterEmpty
+                title={`Sin líneas de ${PROP_CATS.find((c) => c.key === cat)?.label.toLowerCase()} con los filtros actuales`}
+                reasons={filterReasons}
+                onReset={resetFilters}
+              />
             ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {groups.map((g) => (
-                  <div key={g.key} className="space-y-2">
-                    <div className="flex items-center justify-between gap-2 px-1">
-                      <button type="button" onClick={() => g.playerId && onPlayer(g.playerId)} className="truncate text-sm font-semibold text-slate-100 hover:text-orange-400">
-                        {g.name}
-                      </button>
-                      <span className="shrink-0 text-[10px] text-slate-500">{g.items.length} línea{g.items.length === 1 ? "" : "s"}</span>
-                    </div>
-                    {g.items.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}
-                  </div>
+              <>
+                {([["away", away, awayGroups], ["home", home, homeGroups]] as const).map(([side, team, groups]) => (
+                  <CollapsibleSection
+                    key={side}
+                    title={`${side === "away" ? "Visitante" : "Local"} · ${team?.team.abbr ?? ""}`}
+                    count={groups.length}
+                    defaultOpen
+                  >
+                    {groups.length === 0 ? (
+                      <FilterEmpty
+                        title={`Sin props activas para ${PROP_CATS.find((c) => c.key === cat)?.label.toLowerCase()}`}
+                        reasons={[
+                          ...filterReasons,
+                          "Puede que las cuotas de props de este equipo aún no estén publicadas.",
+                        ]}
+                        onReset={highProb || onlyValue ? resetFilters : undefined}
+                      />
+                    ) : (
+                      <div className="grid gap-3 md:grid-cols-2">
+                        {groups.map((g) => (
+                          <div key={g.key} className="space-y-2">
+                            <div className="flex items-center justify-between gap-2 px-1">
+                              <button type="button" onClick={() => g.playerId && onPlayer(g.playerId)} className="truncate text-sm font-semibold text-slate-100 hover:text-orange-400">
+                                {g.name}
+                              </button>
+                              <span className="shrink-0 text-[10px] text-slate-500">{g.items.length} línea{g.items.length === 1 ? "" : "s"}</span>
+                            </div>
+                            {g.items.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CollapsibleSection>
                 ))}
-              </div>
+                {otherProps.length > 0 && (
+                  <div>
+                    <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Otras líneas</h4>
+                    <div className="grid gap-3 md:grid-cols-2">{otherProps.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
+                  </div>
+                )}
+              </>
             )}
           </div>
-        ))}
-
-        {otherProps.length > 0 && (
-          <div>
-            <h4 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Otras líneas</h4>
-            <div className="grid gap-3 md:grid-cols-2">{otherProps.map((o) => <BetCard key={o.id} o={o} compact onPlayer={onPlayer} />)}</div>
-          </div>
+        ) : (
+          <p className="text-xs text-slate-500">
+            No hay cuotas reales de props disponibles. La estimación del modelo puede consultarse en la referencia manual, pero nunca se muestra como apuesta ni se inventa una cuota.
+          </p>
         )}
-      </section>
+      </CollapsibleSection>
 
-      <BookTable books={d.odds?.books} awayAbbr={away?.team.abbr ?? "V"} homeAbbr={home?.team.abbr ?? "L"} source={d.oddsSource} />
-      <ManualReference d={d} onPlayer={onPlayer} />
+      {refProps.length > 0 && (
+        <CollapsibleSection
+          title="Referencia sin cuota (solo informativa)"
+          subtitle="Estimaciones del modelo · no generan picks ni % de aciertos"
+          count={refProps.length}
+        >
+          <p className="mb-3 text-[11px] text-slate-500">
+            Estas líneas no tienen cuota real verificada. Se muestran únicamente como referencia del modelo hasta que se configure <code className="text-slate-300">ODDS_API_KEY</code>.
+          </p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {refProps.slice(0, 12).map((o) => (
+              <div key={o.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/50 px-3 py-2 text-xs">
+                <span className="min-w-0 truncate text-slate-300">{o.player ?? o.pick}</span>
+                <span className="shrink-0 tabular-nums text-slate-500">
+                  {o.stat?.toUpperCase() ?? o.market} · {o.line ?? "–"} · est. {num(o.probability, 1)}%
+                </span>
+              </div>
+            ))}
+          </div>
+          {refProps.length > 12 && <p className="mt-2 text-[11px] text-slate-600">+{refProps.length - 12} referencias más sin cuota real.</p>}
+        </CollapsibleSection>
+      )}
+
+      <CollapsibleSection title="Comparativa de casas y referencia manual" subtitle="Precios por casa · comparación local opcional">
+        <div className="space-y-4">
+          <BookTable books={d.odds?.books} awayAbbr={away?.team.abbr ?? "V"} homeAbbr={home?.team.abbr ?? "L"} source={d.oddsSource} />
+          <ManualReference d={d} onPlayer={onPlayer} />
+        </div>
+      </CollapsibleSection>
     </div>
   );
 }
@@ -558,6 +628,7 @@ export function GameDetailView({
   flashes,
   onPlayer,
   onBack,
+  preGamePicks = [],
 }: {
   d: GameDetail;
   tab: GameTab;
@@ -567,6 +638,7 @@ export function GameDetailView({
   flashes: Set<string>;
   onPlayer: (id: string) => void;
   onBack: () => void;
+  preGamePicks?: PreGamePick[];
 }) {
   const away = d.teams.find((t) => t.homeAway === "away");
   const home = d.teams.find((t) => t.homeAway === "home");
@@ -688,7 +760,7 @@ export function GameDetailView({
 
       {tab === "live" && d.game.status === "in" && (
         <div className="tab-enter rounded-2xl border border-slate-800/80 bg-slate-900/60 p-3 sm:p-4">
-          <Gamecast gameId={d.game.id} isLive={d.game.status === "in"} />
+          <Gamecast gameId={d.game.id} isLive={d.game.status === "in"} preGamePicks={preGamePicks} onPlayer={onPlayer} />
         </div>
       )}
 
